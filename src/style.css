@@ -279,9 +279,9 @@ a {
 }
 
 /* Pure p5.js Generative mode hides all drawing chrome */
-.app-shell.is-generative #tool-strip,
-.app-shell.is-generative #style-bar,
-.app-shell.is-generative #inspector {
+.is-generative #tool-strip,
+.is-generative #style-bar,
+.is-generative #inspector {
   display: none !important;
 }
 
@@ -1137,8 +1137,8 @@ input[type='range']::-moz-range-thumb {
 
 .sketch-frame {
   position: relative;
-  width: 100%;
-  max-width: 1000px;
+  max-width: 100%;
+  max-height: 100%;
   aspect-ratio: 1 / 1;
   background: #000000;
   overflow: hidden;

@@ -1,4 +1,3 @@
-import './style.css';
 import {
   alignShapeToCanvas,
   boundsIntersect,
@@ -26,7 +25,7 @@ import { modelToSVG, svgToModel } from './svg.js';
 import { createSketchRunner } from './runner.js';
 import { createCodeEditor } from './editor.js';
 
-const STORAGE_KEY = 'draw5:v2';
+const STORAGE_KEY = 'draw5:v3';
 const THEME_KEY = 'draw5:theme';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_HISTORY = 50;
@@ -288,6 +287,7 @@ const initial = loadInitialState();
 
 const state = {
   model: initial.model,
+  customCanvasSize: null,
   overlayShapes: initial.overlayShapes,
   generativeCode: initial.generativeCode,
   mode: initial.mode, // 'model' | 'custom'
@@ -382,6 +382,7 @@ function setBadge(el, text, variant) {
 
 function setSyncStatus() {
   const isGen = state.mode === 'custom';
+  document.documentElement.classList.toggle('is-generative', isGen);
   appShellEl.classList.toggle('is-generative', isGen);
 
   if (state.hasError) {
@@ -470,9 +471,20 @@ function pruneSelection() {
   if (state.selectedIds.length !== 1) state.vertexEditMode = false;
 }
 
+function getDisplaySize() {
+  if (state.mode === 'custom' && state.customCanvasSize) {
+    return state.customCanvasSize;
+  }
+  return {
+    width: Math.max(1, Number(state.model.width) || 1000),
+    height: Math.max(1, Number(state.model.height) || 1000),
+  };
+}
+
 function updateMeta() {
   if (state.mode === 'custom') {
-    canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · p5.js`;
+    const disp = getDisplaySize();
+    canvasMetaEl.textContent = `${roundNum(disp.width)} × ${roundNum(disp.height)} · p5.js`;
     toolHintEl.textContent = 'Generative sketch · click canvas or Space to regenerate';
     btnDuplicate.disabled = true;
     btnDelete.disabled = true;
@@ -498,8 +510,7 @@ function updateMeta() {
 }
 
 function updateFrameDimensions() {
-  const w = Math.max(1, Number(state.model.width) || 800);
-  const h = Math.max(1, Number(state.model.height) || 600);
+  const { width: w, height: h } = getDisplaySize();
   overlayEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
   sketchFrameEl.style.background =
     state.mode === 'custom'
@@ -509,8 +520,7 @@ function updateFrameDimensions() {
 }
 
 function fitSketchFrame() {
-  const w = Math.max(1, Number(state.model.width) || 800);
-  const h = Math.max(1, Number(state.model.height) || 600);
+  const { width: w, height: h } = getDisplaySize();
   const rect = canvasStageEl.getBoundingClientRect();
   const availW = Math.max(120, rect.width - 36);
   const availH = Math.max(120, rect.height - 36);
@@ -1217,9 +1227,12 @@ const runner = createSketchRunner({
     }
     state.pendingShapePreview = null;
     if (state.mode === 'custom' && width > 0 && height > 0) {
-      if (state.model.width !== width || state.model.height !== height) {
-        state.model.width = width;
-        state.model.height = height;
+      if (
+        !state.customCanvasSize ||
+        state.customCanvasSize.width !== width ||
+        state.customCanvasSize.height !== height
+      ) {
+        state.customCanvasSize = { width, height };
         updateFrameDimensions();
         updateMeta();
       }
@@ -1301,6 +1314,7 @@ function applyModelChange({
   clearOverlay = true,
 } = {}) {
   state.mode = 'model';
+  state.customCanvasSize = null;
   if (clearOverlay) state.overlayShapes = [];
   const code = modelToP5(state.model);
   if (syncJs) {
@@ -2037,9 +2051,11 @@ function switchMode(targetMode) {
     if (state.mode === 'custom') {
       state.generativeCode = jsEditor.getValue();
     }
+    state.customCanvasSize = null;
     applyModelChange({ run: true, clearOverlay: false });
   } else {
     state.mode = 'custom';
+    state.customCanvasSize = null;
     state.overlayShapes = [];
     const code = state.generativeCode || DEFAULT_GENERATIVE_CODE;
     jsEditor.setValue(code, { silent: true });

@@ -11,6 +11,15 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script>
+      try {
+        var t = localStorage.getItem('draw5:theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+        var s = JSON.parse(localStorage.getItem('draw5:v3') || 'null');
+        if (s && s.mode === 'custom') document.documentElement.classList.add('is-generative');
+      } catch (_) {}
+    </script>
   </head>
   <body>
     <div id="app" class="app-shell">
