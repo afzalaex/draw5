@@ -88,7 +88,7 @@ const btnRun = document.getElementById('btn-run');
 const toggleAutoRun = document.getElementById('toggle-autorun');
 const btnModeDraw = document.getElementById('btn-mode-draw');
 const btnModeGen = document.getElementById('btn-mode-gen');
-const btnToggleInspector = document.getElementById('btn-toggle-inspector');
+const btnExpandCanvas = document.getElementById('btn-expand-canvas');
 const btnToggleSvg = document.getElementById('btn-toggle-svg');
 const btnExport = document.getElementById('btn-export');
 const menuExport = document.getElementById('menu-export');
@@ -448,7 +448,10 @@ function flashCustomBanner() {}
 // ── Inspector & Layers Sync ──────────────────────────────────────
 function syncInspectorVisibility() {
   inspectorEl.hidden = !state.inspectorOpen;
-  btnToggleInspector.setAttribute('aria-pressed', String(state.inspectorOpen));
+  const expanded = !state.inspectorOpen;
+  btnExpandCanvas.setAttribute('aria-pressed', String(expanded));
+  btnExpandCanvas.title = expanded ? 'Show inspector panel' : 'Expand canvas (hide panel)';
+  btnExpandCanvas.setAttribute('aria-label', expanded ? 'Show inspector panel' : 'Expand canvas');
   fitSketchFrame();
 }
 
@@ -1711,7 +1714,7 @@ toggleAutoRun.addEventListener('change', () => {
   state.autoRun = toggleAutoRun.checked;
 });
 
-btnToggleInspector.addEventListener('click', () => {
+btnExpandCanvas.addEventListener('click', () => {
   state.inspectorOpen = !state.inspectorOpen;
   syncInspectorVisibility();
 });
