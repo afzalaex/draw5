@@ -2,6 +2,7 @@ import './style.css';
 import {
   alignShapeToCanvas,
   cloneModel,
+  cloneShape,
   createEmptyModel,
   createStarterModel,
   formatCssColor,
@@ -18,7 +19,7 @@ import {
   translateShape,
   withColorAlphaPercent,
 } from './model.js';
-import { modelToP5, tryParseP5ToModel } from './codegen.js';
+import { bakeShapesIntoP5, emitOverlayDrawBody, modelToP5, tryParseP5ToModel } from './codegen.js';
 import { modelToSVG, svgToModel } from './svg.js';
 import { SKETCH_PRESETS } from './presets.js';
 import { createSketchRunner } from './runner.js';
@@ -48,6 +49,7 @@ const sketchFrameEl = document.getElementById('sketch-frame');
 const runnerHostEl = document.getElementById('runner-host');
 const overlayEl = document.getElementById('draw-overlay');
 const customBannerEl = document.getElementById('custom-banner');
+const btnBannerBake = document.getElementById('btn-banner-bake');
 const btnBannerInteract = document.getElementById('btn-banner-interact');
 const btnBannerReset = document.getElementById('btn-banner-reset');
 
@@ -146,6 +148,7 @@ function loadInitialState() {
       if (parsed && parsed.model && Array.isArray(parsed.model.shapes)) {
         return {
           model: parsed.model,
+          overlayShapes: Array.isArray(parsed.overlayShapes) ? parsed.overlayShapes : [],
           code: typeof parsed.code === 'string' ? parsed.code : modelToP5(parsed.model),
           mode: parsed.mode === 'custom' ? 'custom' : 'model',
         };
@@ -156,6 +159,7 @@ function loadInitialState() {
   const starter = createStarterModel();
   return {
     model: starter,
+    overlayShapes: [],
     code: modelToP5(starter),
     mode: 'model',
   };
@@ -173,6 +177,7 @@ const initial = loadInitialState();
 
 const state = {
   model: initial.model,
+  overlayShapes: initial.overlayShapes,
   mode: initial.mode, // 'model' | 'custom'
   theme: loadInitialTheme(),
   tool: 'circle',
@@ -233,6 +238,7 @@ function persistState() {
       STORAGE_KEY,
       JSON.stringify({
         model: state.model,
+        overlayShapes: state.overlayShapes,
         code: jsEditor.getValue(),
         mode: state.mode,
       })
@@ -240,8 +246,29 @@ function persistState() {
   } catch (_) {}
 }
 
+function getActiveShapes() {
+  return state.mode === 'custom' ? state.overlayShapes : state.model.shapes;
+}
+
+function setActiveShapes(nextShapes) {
+  if (state.mode === 'custom') {
+    state.overlayShapes = nextShapes;
+  } else {
+    state.model.shapes = nextShapes;
+  }
+}
+
+function snapshotState() {
+  return {
+    model: cloneModel(state.model),
+    overlayShapes: state.overlayShapes.map(cloneShape),
+    mode: state.mode,
+    code: typeof jsEditor !== 'undefined' ? jsEditor.getValue() : '',
+  };
+}
+
 function pushHistory() {
-  state.undoStack.push(cloneModel(state.model));
+  state.undoStack.push(snapshotState());
   if (state.undoStack.length > MAX_HISTORY) {
     state.undoStack.shift();
   }
@@ -275,8 +302,6 @@ function updateOverlayClass() {
   overlayEl.classList.remove('mode-select', 'mode-grab', 'mode-grabbing', 'mode-interact', 'mode-locked');
   if (state.tool === 'interact') {
     overlayEl.classList.add('mode-interact');
-  } else if (state.mode === 'custom') {
-    overlayEl.classList.add('mode-locked');
   } else if (state.drag?.kind === 'move') {
     overlayEl.classList.add('mode-grabbing');
   } else if (state.tool === 'select') {
@@ -286,17 +311,20 @@ function updateOverlayClass() {
 
 function getSelectedShape() {
   if (!state.selectedId) return null;
-  return state.model.shapes.find((s) => s.id === state.selectedId) || null;
+  return getActiveShapes().find((s) => s.id === state.selectedId) || null;
 }
 
 function updateMeta() {
-  const count = state.model.shapes.length;
-  const shapeLabel = state.mode === 'custom' ? 'custom sketch' : `${count} ${count === 1 ? 'shape' : 'shapes'}`;
+  const count = getActiveShapes().length;
+  let shapeLabel;
+  if (state.mode === 'custom') {
+    shapeLabel = count > 0 ? `generative + ${count} drawn` : 'generative sketch';
+  } else {
+    shapeLabel = `${count} ${count === 1 ? 'shape' : 'shapes'}`;
+  }
   canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · ${shapeLabel}`;
 
-  if (state.mode === 'custom' && state.tool !== 'interact') {
-    toolHintEl.textContent = 'Custom code active · switch to Interact or Reset to shapes';
-  } else if (state.vertexEditMode) {
+  if (state.vertexEditMode) {
     toolHintEl.textContent = 'Drag vertex handles to reshape · click outside or Esc when done';
   } else if (state.penDraft) {
     toolHintEl.textContent = `${state.penDraft.points.length} pts · click start to close · Enter to finish open · Esc to cancel`;
@@ -304,16 +332,20 @@ function updateMeta() {
     toolHintEl.textContent = TOOL_HINTS[state.tool] || '';
   }
 
-  const hasSel = Boolean(state.selectedId) && state.mode === 'model';
+  const hasSel = Boolean(state.selectedId);
   btnDuplicate.hidden = !hasSel;
   btnDelete.hidden = !hasSel;
+  btnBannerBake.hidden = !(state.mode === 'custom' && state.overlayShapes.length > 0);
 }
 
 function updateFrameDimensions() {
   const w = Math.max(1, Number(state.model.width) || 800);
   const h = Math.max(1, Number(state.model.height) || 600);
   overlayEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  sketchFrameEl.style.background = formatCssColor(state.model.background || [0, 0, 0]);
+  sketchFrameEl.style.background =
+    state.mode === 'custom'
+      ? 'var(--color-surface)'
+      : formatCssColor(state.model.background || [0, 0, 0]);
   fitSketchFrame();
 }
 
@@ -373,7 +405,7 @@ function syncInspectorVisibility() {
 }
 
 function syncStyleControlsFromSelection() {
-  const shape = state.mode === 'model' ? getSelectedShape() : null;
+  const shape = getSelectedShape();
   if (!shape) {
     fillEnabledEl.checked = state.style.fillEnabled;
     fillColorEl.value = state.style.fillHex;
@@ -427,9 +459,10 @@ function syncInspector() {
   bgHexEl.textContent = bgHex;
   gridStepEl.value = String(state.gridStep);
 
-  const shape = state.mode === 'model' ? getSelectedShape() : null;
+  const shape = getSelectedShape();
   inspectorCanvasSection.hidden = Boolean(shape);
   inspectorShapeSection.hidden = !shape;
+  btnClear.textContent = state.mode === 'custom' ? 'Clear top' : 'Clear';
 
   if (shape) {
     inspectorShapeTitle.textContent = getShapeLabel(shape);
@@ -438,7 +471,7 @@ function syncInspector() {
     const mutateGeom = (fn) => {
       pushHistory();
       fn(shape);
-      applyModelChange({ run: true, previewShape: shape });
+      applyActiveChange({ run: true, previewShape: shape });
     };
 
     if (shape.type === 'circle') {
@@ -523,18 +556,10 @@ function syncInspector() {
 
 function renderLayersList() {
   layersListEl.innerHTML = '';
-  const shapes = state.model.shapes;
-  layerCountEl.textContent = state.mode === 'custom' ? '—' : String(shapes.length);
+  const shapes = getActiveShapes();
+  layerCountEl.textContent = String(shapes.length);
 
-  if (state.mode === 'custom') {
-    const empty = document.createElement('div');
-    empty.className = 'layer-empty';
-    empty.textContent = 'Custom p5.js mode — layer list paused.';
-    layersListEl.appendChild(empty);
-    return;
-  }
-
-  if (shapes.length === 0) {
+  if (shapes.length === 0 && state.mode !== 'custom') {
     const empty = document.createElement('div');
     empty.className = 'layer-empty';
     empty.textContent = 'No shapes yet. Draw on the canvas or pick a preset.';
@@ -607,6 +632,19 @@ function renderLayersList() {
       renderOverlay();
     });
     layersListEl.appendChild(row);
+  }
+
+  if (state.mode === 'custom') {
+    const baseRow = document.createElement('div');
+    baseRow.className = 'layer-item layer-item-base';
+    const baseName = document.createElement('span');
+    baseName.className = 'layer-name';
+    baseName.textContent = 'Generative sketch';
+    const baseTag = document.createElement('span');
+    baseTag.className = 'layer-base-tag';
+    baseTag.textContent = 'code';
+    baseRow.append(baseName, baseTag);
+    layersListEl.appendChild(baseRow);
   }
 }
 
@@ -913,7 +951,7 @@ function renderOverlay() {
     renderPenDraft();
   }
 
-  if (state.mode === 'model' && state.selectedId) {
+  if (state.selectedId) {
     const selected = getSelectedShape();
     if (selected) renderSelectionHandles(selected);
   }
@@ -954,6 +992,15 @@ const runner = createSketchRunner({
   },
 });
 
+function getOverlaySvgModel() {
+  return {
+    width: state.model.width,
+    height: state.model.height,
+    background: state.model.background || [0, 0, 0],
+    shapes: state.overlayShapes,
+  };
+}
+
 function runSketch(code, previewShape = null) {
   state.hasError = false;
   clearConsole();
@@ -966,8 +1013,35 @@ function runSketch(code, previewShape = null) {
     }, 600);
   }
   setSyncStatus();
-  runner.run(code);
+  const overlayCode = state.mode === 'custom' ? emitOverlayDrawBody(state.overlayShapes) : '';
+  runner.run(code, overlayCode);
   renderOverlay();
+}
+
+function applyActiveChange({
+  run = true,
+  previewShape = null,
+  syncJs = true,
+  syncSvg = true,
+} = {}) {
+  if (state.mode === 'custom') {
+    if (syncSvg) {
+      svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
+      setBadge(svgBadgeEl, state.overlayShapes.length > 0 ? 'Overlay' : 'Paused', 'custom');
+    }
+    updateFrameDimensions();
+    updateMeta();
+    setSyncStatus();
+    syncStyleControlsFromSelection();
+    persistState();
+    if (run) {
+      runSketch(jsEditor.getValue(), previewShape);
+    } else {
+      renderOverlay();
+    }
+    return;
+  }
+  applyModelChange({ run, previewShape, syncJs, syncSvg });
 }
 
 function applyModelChange({
@@ -977,6 +1051,7 @@ function applyModelChange({
   syncSvg = true,
 } = {}) {
   state.mode = 'model';
+  state.overlayShapes = [];
   const code = modelToP5(state.model);
   if (syncJs) {
     jsEditor.setValue(code, { silent: true });
@@ -1033,6 +1108,11 @@ function handleCodeEdited(code) {
   });
 
   if (parsed.ok) {
+    if (state.overlayShapes.length > 0) {
+      parsed.model.shapes.push(...state.overlayShapes);
+      state.overlayShapes = [];
+      jsEditor.setValue(modelToP5(parsed.model), { silent: true });
+    }
     state.model = parsed.model;
     state.mode = 'model';
     if (state.selectedId && !state.model.shapes.some((s) => s.id === state.selectedId)) {
@@ -1045,11 +1125,13 @@ function handleCodeEdited(code) {
     syncStyleControlsFromSelection();
   } else {
     state.mode = 'custom';
-    state.selectedId = null;
-    state.vertexEditMode = false;
-    state.penDraft = null;
-    setBadge(svgBadgeEl, 'Paused', 'custom');
-    syncInspector();
+    if (state.selectedId && !state.overlayShapes.some((s) => s.id === state.selectedId)) {
+      state.selectedId = null;
+      state.vertexEditMode = false;
+    }
+    svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
+    setBadge(svgBadgeEl, state.overlayShapes.length > 0 ? 'Overlay' : 'Paused', 'custom');
+    syncStyleControlsFromSelection();
   }
 
   updateMeta();
@@ -1077,6 +1159,13 @@ function handleSvgEdited(svgText) {
 
   svgBadgeEl.title = '';
   pushHistory();
+  if (state.mode === 'custom') {
+    state.overlayShapes = parsed.model.shapes;
+    state.selectedId = null;
+    state.vertexEditMode = false;
+    applyActiveChange({ syncSvg: false, run: state.autoRun });
+    return;
+  }
   state.model = parsed.model;
   state.selectedId = null;
   state.vertexEditMode = false;
@@ -1253,17 +1342,13 @@ function finishPenDraft({ closed = false } = {}) {
     ...style,
   };
   pushHistory();
-  state.model.shapes.push(shape);
+  getActiveShapes().push(shape);
   state.selectedId = shape.id;
-  applyModelChange({ previewShape: shape });
+  applyActiveChange({ previewShape: shape });
 }
 
 overlayEl.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || state.tool === 'interact') return;
-  if (state.mode === 'custom') {
-    flashCustomBanner();
-    return;
-  }
 
   // Pen tool click-to-place anchor points (click start point to close)
   if (state.tool === 'pen') {
@@ -1328,7 +1413,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
   const pt = getCanvasCoords(event, { applySnap: state.tool !== 'select' && state.tool !== 'pencil' });
 
   if (state.tool === 'select') {
-    const hit = hitTestShapes(state.model.shapes, pt.x, pt.y);
+    const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (!hit) {
       state.selectedId = null;
       state.vertexEditMode = false;
@@ -1376,14 +1461,13 @@ overlayEl.addEventListener('pointerdown', (event) => {
 });
 
 overlayEl.addEventListener('dblclick', (event) => {
-  if (state.mode === 'custom') return;
   if (state.tool === 'pen' && state.penDraft) {
     finishPenDraft({ closed: false });
     return;
   }
   if (state.tool === 'select') {
     const pt = getCanvasCoords(event);
-    const hit = hitTestShapes(state.model.shapes, pt.x, pt.y);
+    const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (hit && hit.type === 'path') {
       state.selectedId = hit.id;
       state.vertexEditMode = !state.vertexEditMode;
@@ -1405,8 +1489,8 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (!state.drag) {
-    if (state.tool === 'select' && state.mode === 'model' && !event.target?.getAttribute?.('data-handle')) {
-      const hit = hitTestShapes(state.model.shapes, rawPt.x, rawPt.y);
+    if (state.tool === 'select' && !event.target?.getAttribute?.('data-handle')) {
+      const hit = hitTestShapes(getActiveShapes(), rawPt.x, rawPt.y);
       overlayEl.classList.toggle('mode-grab', Boolean(hit));
     }
     return;
@@ -1478,9 +1562,10 @@ function finishDrag(event) {
   if (drag.kind === 'move' || drag.kind === 'resize' || drag.kind === 'vertex') {
     if (drag.moved && drag.previewShape) {
       pushHistory();
-      const idx = state.model.shapes.findIndex((s) => s.id === drag.origShape.id);
-      if (idx !== -1) state.model.shapes[idx] = drag.previewShape;
-      applyModelChange({ previewShape: drag.previewShape });
+      const shapes = getActiveShapes();
+      const idx = shapes.findIndex((s) => s.id === drag.origShape.id);
+      if (idx !== -1) shapes[idx] = drag.previewShape;
+      applyActiveChange({ previewShape: drag.previewShape });
     } else {
       renderOverlay();
     }
@@ -1506,8 +1591,8 @@ function finishDrag(event) {
 
     if (valid) {
       pushHistory();
-      state.model.shapes.push(finalShape);
-      applyModelChange({ previewShape: finalShape });
+      getActiveShapes().push(finalShape);
+      applyActiveChange({ previewShape: finalShape });
       return;
     }
   }
@@ -1629,18 +1714,23 @@ function loadPreset(preset) {
   if (preset.type === 'model') {
     pushHistory();
     state.model = preset.buildModel();
+    state.overlayShapes = [];
     state.selectedId = null;
     state.vertexEditMode = false;
     state.penDraft = null;
     applyModelChange({ run: true });
   } else {
+    pushHistory();
     state.mode = 'custom';
+    state.overlayShapes = [];
     state.selectedId = null;
     state.vertexEditMode = false;
     state.penDraft = null;
     jsEditor.setValue(preset.code, { silent: true });
+    svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
     setBadge(svgBadgeEl, 'Paused', 'custom');
-    syncInspector();
+    updateFrameDimensions();
+    syncStyleControlsFromSelection();
     updateMeta();
     setSyncStatus();
     persistState();
@@ -1650,6 +1740,14 @@ function loadPreset(preset) {
 
 btnClear.addEventListener('click', () => {
   pushHistory();
+  if (state.mode === 'custom') {
+    state.overlayShapes = [];
+    state.selectedId = null;
+    state.vertexEditMode = false;
+    state.penDraft = null;
+    applyActiveChange({ run: true });
+    return;
+  }
   state.model = createEmptyModel(state.model.width, state.model.height);
   state.selectedId = null;
   state.vertexEditMode = false;
@@ -1657,8 +1755,33 @@ btnClear.addEventListener('click', () => {
   applyModelChange({ run: true });
 });
 
+btnBannerBake.addEventListener('click', () => {
+  if (state.mode !== 'custom' || state.overlayShapes.length === 0) return;
+  const count = state.overlayShapes.length;
+  const baked = bakeShapesIntoP5(jsEditor.getValue(), state.overlayShapes);
+  pushHistory();
+  state.overlayShapes = [];
+  state.selectedId = null;
+  state.vertexEditMode = false;
+  state.penDraft = null;
+  jsEditor.setValue(baked, { silent: true });
+  svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
+  setBadge(svgBadgeEl, 'Paused', 'custom');
+  syncStyleControlsFromSelection();
+  updateMeta();
+  setSyncStatus();
+  persistState();
+  runSketch(baked);
+  appendConsole('log', `Baked ${count} drawn ${count === 1 ? 'shape' : 'shapes'} into sketch.js as drawOverlayShapes().`);
+});
+
 btnBannerInteract.addEventListener('click', () => setTool('interact'));
-btnBannerReset.addEventListener('click', () => applyModelChange({ run: true }));
+btnBannerReset.addEventListener('click', () => {
+  pushHistory();
+  state.selectedId = null;
+  state.vertexEditMode = false;
+  applyModelChange({ run: true });
+});
 
 function applyTheme(nextTheme) {
   state.theme = nextTheme === 'light' ? 'light' : 'dark';
@@ -1690,7 +1813,12 @@ async function copyWithFeedback(button, text) {
 
 btnCopyJs.addEventListener('click', () => copyWithFeedback(btnCopyJs, jsEditor.getValue()));
 btnCopySvg.addEventListener('click', () => {
-  const content = state.svgOpen ? svgEditor.getValue() : modelToSVG(state.model);
+  const content =
+    state.mode === 'custom'
+      ? modelToSVG(getOverlaySvgModel())
+      : state.svgOpen
+      ? svgEditor.getValue()
+      : modelToSVG(state.model);
   copyWithFeedback(btnCopySvg, content);
 });
 
@@ -1708,17 +1836,26 @@ function downloadFile(filename, content, mimeType) {
 
 btnExportJs.addEventListener('click', () => {
   closeAllMenus();
-  downloadFile('sketch.js', jsEditor.getValue(), 'application/javascript;charset=utf-8');
+  const content =
+    state.mode === 'custom' && state.overlayShapes.length > 0
+      ? bakeShapesIntoP5(jsEditor.getValue(), state.overlayShapes)
+      : jsEditor.getValue();
+  downloadFile('sketch.js', content, 'application/javascript;charset=utf-8');
 });
 
 btnExportSvg.addEventListener('click', () => {
   closeAllMenus();
-  const svgContent = state.svgOpen ? svgEditor.getValue() : modelToSVG(state.model);
+  const svgContent =
+    state.mode === 'custom'
+      ? modelToSVG(getOverlaySvgModel())
+      : state.svgOpen
+      ? svgEditor.getValue()
+      : modelToSVG(state.model);
   downloadFile('sketch.svg', svgContent, 'image/svg+xml;charset=utf-8');
   if (state.mode === 'custom') {
     appendConsole(
       'warn',
-      'Exported the last synced shape model as SVG (arbitrary generative code cannot be auto-converted).'
+      'Exported drawn overlay shapes as SVG (generative code cannot be auto-converted to vector SVG).'
     );
   }
 });
@@ -1743,10 +1880,10 @@ btnClearConsole.addEventListener('click', clearConsole);
 // Quick style bar & Inspector mutations
 function mutateSelectedStyle(updater, recordUndo = true) {
   const shape = getSelectedShape();
-  if (!shape || state.mode !== 'model') return;
+  if (!shape) return;
   if (recordUndo) pushHistory();
   updater(shape);
-  applyModelChange({ run: true, previewShape: shape });
+  applyActiveChange({ run: true, previewShape: shape });
 }
 
 fillEnabledEl.addEventListener('change', () => {
@@ -1881,66 +2018,72 @@ inspStrokeAlpha.addEventListener('input', () => {
 for (const btn of alignButtons) {
   btn.addEventListener('click', () => {
     const shape = getSelectedShape();
-    if (!shape || state.mode !== 'model') return;
+    if (!shape) return;
     pushHistory();
     const aligned = alignShapeToCanvas(shape, btn.dataset.align, state.model.width, state.model.height);
-    const idx = state.model.shapes.findIndex((s) => s.id === shape.id);
-    if (idx !== -1) state.model.shapes[idx] = aligned;
-    applyModelChange({ run: true, previewShape: aligned });
+    const shapes = getActiveShapes();
+    const idx = shapes.findIndex((s) => s.id === shape.id);
+    if (idx !== -1) shapes[idx] = aligned;
+    applyActiveChange({ run: true, previewShape: aligned });
   });
 }
 
 function reorderShape(id, delta) {
-  if (state.mode !== 'model') return;
-  const idx = state.model.shapes.findIndex((s) => s.id === id);
+  const shapes = getActiveShapes();
+  const idx = shapes.findIndex((s) => s.id === id);
   if (idx === -1) return;
   const next = idx + delta;
-  if (next < 0 || next >= state.model.shapes.length) return;
+  if (next < 0 || next >= shapes.length) return;
   pushHistory();
-  const [item] = state.model.shapes.splice(idx, 1);
-  state.model.shapes.splice(next, 0, item);
-  applyModelChange({ run: true });
+  const [item] = shapes.splice(idx, 1);
+  shapes.splice(next, 0, item);
+  applyActiveChange({ run: true });
+}
+
+function applySnapshot(snap) {
+  state.model = snap.model;
+  state.overlayShapes = snap.overlayShapes || [];
+  state.mode = snap.mode || 'model';
+  state.selectedId = null;
+  state.vertexEditMode = false;
+  if (state.mode === 'custom' && typeof snap.code === 'string' && snap.code) {
+    jsEditor.setValue(snap.code, { silent: true });
+  }
+  updateHistoryButtons();
+  applyActiveChange({ run: true });
 }
 
 function undo() {
   if (state.undoStack.length === 0) return;
-  state.redoStack.push(cloneModel(state.model));
-  state.model = state.undoStack.pop();
-  state.selectedId = null;
-  state.vertexEditMode = false;
-  updateHistoryButtons();
-  applyModelChange({ run: true });
+  state.redoStack.push(snapshotState());
+  applySnapshot(state.undoStack.pop());
 }
 
 function redo() {
   if (state.redoStack.length === 0) return;
-  state.undoStack.push(cloneModel(state.model));
-  state.model = state.redoStack.pop();
-  state.selectedId = null;
-  state.vertexEditMode = false;
-  updateHistoryButtons();
-  applyModelChange({ run: true });
+  state.undoStack.push(snapshotState());
+  applySnapshot(state.redoStack.pop());
 }
 
 function duplicateSelected() {
   const shape = getSelectedShape();
-  if (!shape || state.mode !== 'model') return;
+  if (!shape) return;
   pushHistory();
   const copy = { ...translateShape(shape, 24, 24), id: nextShapeId() };
   if (copy.fill) copy.fill = [...copy.fill];
   if (copy.stroke) copy.stroke = [...copy.stroke];
-  state.model.shapes.push(copy);
+  getActiveShapes().push(copy);
   state.selectedId = copy.id;
-  applyModelChange({ run: true, previewShape: copy });
+  applyActiveChange({ run: true, previewShape: copy });
 }
 
 function deleteSelected() {
-  if (!state.selectedId || state.mode !== 'model') return;
+  if (!state.selectedId) return;
   pushHistory();
-  state.model.shapes = state.model.shapes.filter((s) => s.id !== state.selectedId);
+  setActiveShapes(getActiveShapes().filter((s) => s.id !== state.selectedId));
   state.selectedId = null;
   state.vertexEditMode = false;
-  applyModelChange({ run: true });
+  applyActiveChange({ run: true });
 }
 
 btnUndo.addEventListener('click', undo);
@@ -1991,7 +2134,7 @@ window.addEventListener('keydown', (event) => {
   }
 
   if (mod && event.key.toLowerCase() === 'd') {
-    if (state.selectedId && state.mode === 'model') {
+    if (state.selectedId) {
       event.preventDefault();
       duplicateSelected();
     }
@@ -2006,16 +2149,17 @@ window.addEventListener('keydown', (event) => {
 
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
     const shape = getSelectedShape();
-    if (shape && state.mode === 'model') {
+    if (shape) {
       event.preventDefault();
       const step = event.shiftKey ? 10 : 1;
       const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
       const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
       pushHistory();
-      const idx = state.model.shapes.findIndex((s) => s.id === shape.id);
+      const shapes = getActiveShapes();
+      const idx = shapes.findIndex((s) => s.id === shape.id);
       const moved = translateShape(shape, dx, dy);
-      if (idx !== -1) state.model.shapes[idx] = moved;
-      applyModelChange({ run: true, previewShape: moved });
+      if (idx !== -1) shapes[idx] = moved;
+      applyActiveChange({ run: true, previewShape: moved });
     }
     return;
   }
@@ -2074,7 +2218,7 @@ window.addEventListener('keydown', (event) => {
       break;
     case 'delete':
     case 'backspace':
-      if (state.selectedId && state.mode === 'model') {
+      if (state.selectedId) {
         event.preventDefault();
         deleteSelected();
       }

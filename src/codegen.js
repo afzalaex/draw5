@@ -33,6 +33,105 @@ export function modelToP5(model) {
   return lines.join('\n') + '\n';
 }
 
+export function emitOverlayDrawBody(shapes, indent = '  ') {
+  if (!shapes || shapes.length === 0) return '';
+  const lines = [
+    `${indent}push();`,
+    `${indent}colorMode(RGB, 255);`,
+    `${indent}rectMode(CORNER);`,
+    `${indent}ellipseMode(CENTER);`,
+    `${indent}strokeCap(ROUND);`,
+    `${indent}strokeJoin(ROUND);`,
+  ];
+
+  for (const shape of shapes) {
+    lines.push('');
+    for (const line of emitShape(shape)) {
+      lines.push(`${indent}${line}`);
+    }
+  }
+
+  lines.push(`${indent}pop();`);
+  return lines.join('\n');
+}
+
+function findFunctionClosingBrace(source, fnName) {
+  const regex = new RegExp(`function\\s+${fnName}\\s*\\([^)]*\\)\\s*\\{`);
+  const match = regex.exec(source);
+  if (!match) return -1;
+
+  let depth = 1;
+  let i = match.index + match[0].length;
+  let inString = null;
+
+  while (i < source.length && depth > 0) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (inString) {
+      if (ch === '\\' && next !== undefined) {
+        i += 2;
+        continue;
+      }
+      if (ch === inString) inString = null;
+      i++;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inString = ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i++;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+
+    if (ch === '{') depth++;
+    else if (ch === '}') depth--;
+    if (depth === 0) return i;
+    i++;
+  }
+
+  return -1;
+}
+
+/**
+ * Safely injects drawn overlay shapes as a standalone helper function called
+ * at the end of draw() (or setup() if no draw() exists).
+ */
+export function bakeShapesIntoP5(userCode, shapes) {
+  if (!shapes || shapes.length === 0) return userCode;
+  const helperName = userCode.includes('drawOverlayShapes')
+    ? `drawOverlayShapes_${Date.now().toString(36).slice(-4)}`
+    : 'drawOverlayShapes';
+
+  const body = emitOverlayDrawBody(shapes, '  ');
+  const helperBlock = `\nfunction ${helperName}() {\n${body}\n}\n`;
+
+  let closeIdx = findFunctionClosingBrace(userCode, 'draw');
+  if (closeIdx === -1) {
+    closeIdx = findFunctionClosingBrace(userCode, 'setup');
+  }
+
+  if (closeIdx !== -1) {
+    const before = userCode.slice(0, closeIdx).replace(/\s*$/, '');
+    const after = userCode.slice(closeIdx);
+    return `${before}\n\n  ${helperName}();\n${after.trimEnd()}\n${helperBlock}`;
+  }
+
+  return `${userCode.trimEnd()}\n${helperBlock}`;
+}
+
 function emitShape(shape) {
   const lines = [];
 

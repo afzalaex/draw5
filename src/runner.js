@@ -10,8 +10,9 @@ function safeJsonForScript(value) {
     .replace(/\u2029/g, '\\u2029');
 }
 
-function buildSrcdoc(userCode, p5Url, runId) {
+function buildSrcdoc(userCode, overlayCode, p5Url, runId) {
   const safeCodeLiteral = safeJsonForScript(userCode);
+  const safeOverlayLiteral = safeJsonForScript(overlayCode || '');
   const safeP5Url = p5Url.replace(/"/g, '&quot;');
 
   return `<!DOCTYPE html>
@@ -103,6 +104,7 @@ function buildSrcdoc(userCode, p5Url, runId) {
 
       window.__draw5Send = send;
       window.__draw5Code = ${safeCodeLiteral};
+      window.__draw5Overlay = ${safeOverlayLiteral};
     })();
   </script>
   <script src="${safeP5Url}"></script>
@@ -110,6 +112,7 @@ function buildSrcdoc(userCode, p5Url, runId) {
     (function () {
       var send = window.__draw5Send || function () {};
       var userCode = window.__draw5Code || '';
+      var overlayCode = window.__draw5Overlay || '';
       if (typeof window.p5 !== 'function') {
         send('error', { message: 'Failed to load p5.js inside the sandbox.' });
         return;
@@ -117,6 +120,15 @@ function buildSrcdoc(userCode, p5Url, runId) {
 
       var container = document.getElementById('sketch-root');
       var readySent = false;
+      var overlayFn = null;
+
+      if (overlayCode.trim()) {
+        try {
+          overlayFn = new Function('__d5_p', 'with (__d5_p) {\\n' + overlayCode + '\\n}');
+        } catch (err) {
+          send('error', { message: 'overlay(): ' + (err && err.message ? err.message : String(err)) });
+        }
+      }
 
       var HOOKS = [
         'preload', 'setup', 'draw',
@@ -126,13 +138,25 @@ function buildSrcdoc(userCode, p5Url, runId) {
         'windowResized'
       ];
 
+      function runOverlay(p) {
+        if (!overlayFn) return;
+        try {
+          overlayFn(p);
+        } catch (err) {
+          send('error', { message: 'overlay(): ' + (err && err.message ? err.message : String(err)) });
+        }
+      }
+
       function wrapHook(fn, label, p) {
         return function () {
           try {
             var res = fn.apply(this, arguments);
-            if (!readySent && (label === 'draw' || (label === 'setup' && typeof p.draw !== 'function'))) {
-              readySent = true;
-              send('ready', { width: p.width || 800, height: p.height || 600 });
+            if (label === 'draw' || (label === 'setup' && typeof p.draw !== 'function')) {
+              runOverlay(p);
+              if (!readySent) {
+                readySent = true;
+                send('ready', { width: p.width || 800, height: p.height || 600 });
+              }
             }
             return res;
           } catch (err) {
@@ -225,7 +249,7 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     }
   }
 
-  function run(code) {
+  function run(code, overlayCode = '') {
     currentRunId += 1;
     const runId = currentRunId;
     rejectAllPending('Sketch restarted before PNG export completed.');
@@ -239,7 +263,7 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.setAttribute('title', 'p5.js sketch preview');
     iframe.className = 'sketch-iframe';
-    iframe.srcdoc = buildSrcdoc(code, p5Url, runId);
+    iframe.srcdoc = buildSrcdoc(code, overlayCode, p5Url, runId);
 
     activeIframe = iframe;
     host.appendChild(iframe);

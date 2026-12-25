@@ -3,8 +3,8 @@
   --color-bg: #000000;
   --color-surface: #0a0a0a;
   --color-panel: #050505;
-  --color-stage: #000000;
-  --color-dot: #1f1f1f;
+  --color-stage: #141416;
+  --color-dot: #2b2b30;
   --color-grid: rgba(255, 255, 255, 0.14);
   --color-hover: #1a1a1a;
 
@@ -14,7 +14,8 @@
 
   --color-border: #1f1f1f;
   --color-border-strong: #383838;
-  --color-frame-border: #2e2e2e;
+  --color-frame-border: #4a4a50;
+  --color-frame-shadow: 0 18px 42px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.08);
 
   --color-accent: #e0475b;
   --color-accent-hover: #c9384b;
@@ -47,8 +48,8 @@
   --color-bg: #ffffff;
   --color-surface: #fafaf8;
   --color-panel: #ffffff;
-  --color-stage: #f2f2ee;
-  --color-dot: #d5d5cf;
+  --color-stage: #e4e4de;
+  --color-dot: #c8c8c0;
   --color-grid: rgba(17, 17, 17, 0.12);
   --color-hover: #efefeb;
 
@@ -58,7 +59,8 @@
 
   --color-border: #e0e0da;
   --color-border-strong: #c2c2ba;
-  --color-frame-border: #cfcfc7;
+  --color-frame-border: #b5b5ac;
+  --color-frame-shadow: 0 14px 30px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.06);
 
   --color-accent: #d9384e;
   --color-accent-hover: #bd2d41;
@@ -990,6 +992,27 @@ input[type='range']::-moz-range-thumb {
   font-weight: 500;
 }
 
+.layer-item-base {
+  border-style: dashed;
+  border-color: var(--color-custom-border);
+  background: var(--color-custom-bg);
+  color: var(--color-custom-text);
+  cursor: default;
+}
+
+.layer-item-base:hover {
+  border-color: var(--color-custom-border);
+  color: var(--color-custom-text);
+}
+
+.layer-base-tag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
+}
+
 .sketch-frame {
   position: relative;
   width: 100%;
@@ -998,6 +1021,7 @@ input[type='range']::-moz-range-thumb {
   background: #000000;
   overflow: hidden;
   border: 1px solid var(--color-frame-border);
+  box-shadow: var(--color-frame-shadow);
 }
 
 .runner-host {
