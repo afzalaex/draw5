@@ -183,8 +183,16 @@
               <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap drawing &amp; moves to grid">
                 Snap
               </button>
-              <button type="button" id="btn-guides" class="mini-toggle" aria-pressed="true" title="Show &amp; snap to guides (hold Alt while dragging to bypass)">
-                Guides
+              <button type="button" id="btn-guides" class="mini-toggle mini-toggle-icon" aria-pressed="true" title="Hide guides (hold Alt while dragging to bypass)">
+                <svg class="icon-eye-open" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z" />
+                  <circle cx="12" cy="12" r="2.8" />
+                </svg>
+                <svg class="icon-eye-closed" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <path d="M2 10.5c2.4 3.5 5.7 5.5 10 5.5s7.6-2 10-5.5" />
+                  <path d="M6.5 15l-1.5 3M12 16v3.2M17.5 15l1.5 3" />
+                </svg>
+                <span>Guides</span>
               </button>
             </div>
 

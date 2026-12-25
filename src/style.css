@@ -681,6 +681,17 @@ input[type='range']::-moz-range-thumb {
   border-color: var(--color-invert-bg);
 }
 
+.mini-toggle-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#btn-guides[aria-pressed='true'] .icon-eye-closed,
+#btn-guides[aria-pressed='false'] .icon-eye-open {
+  display: none;
+}
+
 .mono-val {
   font-family: var(--font-mono);
   font-size: 11px;

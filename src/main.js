@@ -2585,9 +2585,16 @@ btnSnap.addEventListener('click', () => {
   btnSnap.setAttribute('aria-pressed', String(state.snapToGrid));
 });
 
+function syncGuidesButton() {
+  btnGuides.setAttribute('aria-pressed', String(state.showGuides));
+  btnGuides.title = state.showGuides
+    ? 'Hide guides (hold Alt while dragging to bypass)'
+    : 'Show guides (hold Alt while dragging to bypass)';
+}
+
 btnGuides.addEventListener('click', () => {
   state.showGuides = !state.showGuides;
-  btnGuides.setAttribute('aria-pressed', String(state.showGuides));
+  syncGuidesButton();
   persistState();
   renderOverlay();
 });
@@ -2607,7 +2614,7 @@ function addUserGuide(axis) {
     if (candidate > 20 && candidate < limit - 20) pos = candidate;
   }
   state.showGuides = true;
-  btnGuides.setAttribute('aria-pressed', 'true');
+  syncGuidesButton();
   state.userGuides.push({ id: createUniqueGuideId(state.userGuides), axis, pos });
   persistState();
   renderGuidesList();
@@ -3299,7 +3306,7 @@ window.addEventListener('resize', () => {
 });
 
 // ── Boot ─────────────────────────────────────────────────────────
-btnGuides.setAttribute('aria-pressed', String(state.showGuides));
+syncGuidesButton();
 applyTheme(state.theme);
 syncInspectorVisibility();
 updateHistoryButtons();
