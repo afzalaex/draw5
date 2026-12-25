@@ -1,12 +1,14 @@
 import './style.css';
 import {
   alignShapeToCanvas,
+  boundsIntersect,
   cloneModel,
   cloneShape,
   createEmptyModel,
   createStarterModel,
   formatCssColor,
   getColorAlphaPercent,
+  getCombinedBounds,
   getShapeBounds,
   getShapeLabel,
   hexToRgb,
@@ -64,7 +66,7 @@ function draw() {
 `;
 
 const TOOL_HINTS = {
-  select: 'Click to select · drag corners to resize · double-click path to edit points',
+  select: 'Click or drag box to select · Shift+click multi-select · double-click path for points',
   pencil: 'Drag to sketch a freehand stroke',
   pen: 'Click to place points · click start to close · Enter or double-click to finish open',
   circle: 'Drag outward from center to draw a circle',
@@ -223,7 +225,7 @@ const state = {
   mode: initial.mode, // 'model' | 'custom'
   theme: loadInitialTheme(),
   tool: 'circle',
-  selectedId: null,
+  selectedIds: [],
   vertexEditMode: false,
   autoRun: true,
   inspectorOpen: window.innerWidth >= 1024,
@@ -361,22 +363,58 @@ function updateOverlayClass() {
   }
 }
 
+function isSelected(id) {
+  return state.selectedIds.includes(id);
+}
+
+function getSelectedShapes() {
+  if (state.selectedIds.length === 0) return [];
+  return getActiveShapes().filter((s) => state.selectedIds.includes(s.id));
+}
+
 function getSelectedShape() {
-  if (!state.selectedId) return null;
-  return state.model.shapes.find((s) => s.id === state.selectedId) || null;
+  const shapes = getSelectedShapes();
+  return shapes.length === 1 ? shapes[0] : null;
+}
+
+function setSelection(ids) {
+  state.selectedIds = Array.from(new Set(ids));
+  if (state.selectedIds.length !== 1) state.vertexEditMode = false;
+}
+
+function toggleSelection(id) {
+  if (isSelected(id)) {
+    state.selectedIds = state.selectedIds.filter((x) => x !== id);
+  } else {
+    state.selectedIds = [...state.selectedIds, id];
+  }
+  if (state.selectedIds.length !== 1) state.vertexEditMode = false;
+}
+
+function clearSelection() {
+  state.selectedIds = [];
+  state.vertexEditMode = false;
+}
+
+function pruneSelection() {
+  const validIds = new Set(getActiveShapes().map((s) => s.id));
+  state.selectedIds = state.selectedIds.filter((id) => validIds.has(id));
+  if (state.selectedIds.length !== 1) state.vertexEditMode = false;
 }
 
 function updateMeta() {
   if (state.mode === 'custom') {
     canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · p5.js`;
     toolHintEl.textContent = 'Generative sketch · pointer interacts with live canvas';
-    btnDuplicate.hidden = true;
-    btnDelete.hidden = true;
+    btnDuplicate.disabled = true;
+    btnDelete.disabled = true;
     return;
   }
 
   const count = state.model.shapes.length;
-  canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · ${count} ${count === 1 ? 'shape' : 'shapes'}`;
+  const selCount = state.selectedIds.length;
+  const selSuffix = selCount > 1 ? ` · ${selCount} selected` : '';
+  canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · ${count} ${count === 1 ? 'shape' : 'shapes'}${selSuffix}`;
 
   if (state.vertexEditMode) {
     toolHintEl.textContent = 'Drag vertex handles to reshape · click outside or Esc when done';
@@ -386,9 +424,9 @@ function updateMeta() {
     toolHintEl.textContent = TOOL_HINTS[state.tool] || '';
   }
 
-  const hasSel = Boolean(state.selectedId);
-  btnDuplicate.hidden = !hasSel;
-  btnDelete.hidden = !hasSel;
+  const hasSel = selCount > 0;
+  btnDuplicate.disabled = !hasSel;
+  btnDelete.disabled = !hasSel;
 }
 
 function updateFrameDimensions() {
@@ -451,7 +489,8 @@ function syncInspectorVisibility() {
 }
 
 function syncStyleControlsFromSelection() {
-  const shape = getSelectedShape();
+  const selected = getSelectedShapes();
+  const shape = selected[0] || null;
   if (!shape) {
     fillEnabledEl.checked = state.style.fillEnabled;
     fillColorEl.value = state.style.fillHex;
@@ -505,95 +544,105 @@ function syncInspector() {
   bgHexEl.textContent = bgHex;
   gridStepEl.value = String(state.gridStep);
 
-  const shape = getSelectedShape();
-  inspectorCanvasSection.hidden = Boolean(shape);
-  inspectorShapeSection.hidden = !shape;
+  const selected = getSelectedShapes();
+  const shape = selected.length === 1 ? selected[0] : null;
+  const primary = selected[0] || null;
+  inspectorCanvasSection.hidden = selected.length > 0;
+  inspectorShapeSection.hidden = selected.length === 0;
   btnClear.textContent = state.mode === 'custom' ? 'Clear top' : 'Clear';
 
-  if (shape) {
-    inspectorShapeTitle.textContent = getShapeLabel(shape);
+  if (selected.length > 0) {
+    inspectorShapeTitle.textContent =
+      selected.length > 1 ? `${selected.length} selected` : getShapeLabel(shape);
+    inspDel.textContent = selected.length > 1 ? `Delete (${selected.length})` : 'Delete';
     inspectorGeomEl.innerHTML = '';
+    inspectorGeomEl.hidden = selected.length > 1;
+    inspectorPathRow.hidden = true;
 
-    const mutateGeom = (fn) => {
-      pushHistory();
-      fn(shape);
-      applyActiveChange({ run: true, previewShape: shape });
-    };
+    if (shape) {
+      const mutateGeom = (fn) => {
+        pushHistory();
+        fn(shape);
+        applyActiveChange({ run: true, previewShape: shape });
+      };
 
-    if (shape.type === 'circle') {
-      inspectorGeomEl.append(
-        buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
-        buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
-        buildGeomField('D', shape.d, (v) => mutateGeom((s) => (s.d = Math.max(2, v))))
-      );
-    } else if (shape.type === 'ellipse') {
-      inspectorGeomEl.append(
-        buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
-        buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
-        buildGeomField('W', shape.w, (v) => mutateGeom((s) => (s.w = Math.max(2, v)))),
-        buildGeomField('H', shape.h, (v) => mutateGeom((s) => (s.h = Math.max(2, v))))
-      );
-    } else if (shape.type === 'rect') {
-      inspectorGeomEl.append(
-        buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
-        buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
-        buildGeomField('W', shape.w, (v) => mutateGeom((s) => (s.w = Math.max(2, v)))),
-        buildGeomField('H', shape.h, (v) => mutateGeom((s) => (s.h = Math.max(2, v))))
-      );
-    } else if (shape.type === 'line') {
-      inspectorGeomEl.append(
-        buildGeomField('X1', shape.x1, (v) => mutateGeom((s) => (s.x1 = v))),
-        buildGeomField('Y1', shape.y1, (v) => mutateGeom((s) => (s.y1 = v))),
-        buildGeomField('X2', shape.x2, (v) => mutateGeom((s) => (s.x2 = v))),
-        buildGeomField('Y2', shape.y2, (v) => mutateGeom((s) => (s.y2 = v)))
-      );
-    } else if (shape.type === 'path') {
-      const b = getShapeBounds(shape);
-      inspectorGeomEl.append(
-        buildGeomField('X', b.x, (v) => {
-          const dx = v - b.x;
-          mutateGeom((s) => {
-            s.points = s.points.map(([px, py]) => [roundNum(px + dx, 0), py]);
-          });
-        }),
-        buildGeomField('Y', b.y, (v) => {
-          const dy = v - b.y;
-          mutateGeom((s) => {
-            s.points = s.points.map(([px, py]) => [px, roundNum(py + dy, 0)]);
-          });
-        })
-      );
+      if (shape.type === 'circle') {
+        inspectorGeomEl.append(
+          buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
+          buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
+          buildGeomField('D', shape.d, (v) => mutateGeom((s) => (s.d = Math.max(2, v))))
+        );
+      } else if (shape.type === 'ellipse') {
+        inspectorGeomEl.append(
+          buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
+          buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
+          buildGeomField('W', shape.w, (v) => mutateGeom((s) => (s.w = Math.max(2, v)))),
+          buildGeomField('H', shape.h, (v) => mutateGeom((s) => (s.h = Math.max(2, v))))
+        );
+      } else if (shape.type === 'rect') {
+        inspectorGeomEl.append(
+          buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
+          buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
+          buildGeomField('W', shape.w, (v) => mutateGeom((s) => (s.w = Math.max(2, v)))),
+          buildGeomField('H', shape.h, (v) => mutateGeom((s) => (s.h = Math.max(2, v))))
+        );
+      } else if (shape.type === 'line') {
+        inspectorGeomEl.append(
+          buildGeomField('X1', shape.x1, (v) => mutateGeom((s) => (s.x1 = v))),
+          buildGeomField('Y1', shape.y1, (v) => mutateGeom((s) => (s.y1 = v))),
+          buildGeomField('X2', shape.x2, (v) => mutateGeom((s) => (s.x2 = v))),
+          buildGeomField('Y2', shape.y2, (v) => mutateGeom((s) => (s.y2 = v)))
+        );
+      } else if (shape.type === 'path') {
+        const b = getShapeBounds(shape);
+        inspectorGeomEl.append(
+          buildGeomField('X', b.x, (v) => {
+            const dx = v - b.x;
+            mutateGeom((s) => {
+              s.points = s.points.map(([px, py]) => [roundNum(px + dx, 0), py]);
+            });
+          }),
+          buildGeomField('Y', b.y, (v) => {
+            const dy = v - b.y;
+            mutateGeom((s) => {
+              s.points = s.points.map(([px, py]) => [px, roundNum(py + dy, 0)]);
+            });
+          })
+        );
+      }
+
+      const isPath = shape.type === 'path';
+      inspectorPathRow.hidden = !isPath;
+      if (isPath) {
+        shapeClosedEl.checked = Boolean(shape.closed);
+        btnEditVertices.classList.toggle('active', state.vertexEditMode);
+        btnEditVertices.textContent = state.vertexEditMode ? 'Done pts' : `Edit pts (${shape.points.length})`;
+      }
     }
 
-    const isPath = shape.type === 'path';
-    inspectorPathRow.hidden = !isPath;
-    if (isPath) {
-      shapeClosedEl.checked = Boolean(shape.closed);
-      btnEditVertices.classList.toggle('active', state.vertexEditMode);
-      btnEditVertices.textContent = state.vertexEditMode ? 'Done pts' : `Edit pts (${shape.points.length})`;
-    }
-
-    inspectorFillGroup.hidden = shape.type === 'line';
-    if (shape.type !== 'line') {
-      inspFillEnabled.checked = Boolean(shape.fill);
-      if (shape.fill) inspFillColor.value = rgbToHex(shape.fill);
-      inspFillColor.disabled = !shape.fill;
-      const fa = shape.fill ? getColorAlphaPercent(shape.fill) : 100;
+    const allLines = selected.every((s) => s.type === 'line');
+    inspectorFillGroup.hidden = allLines;
+    if (!allLines) {
+      const fillable = selected.find((s) => s.type !== 'line') || primary;
+      inspFillEnabled.checked = Boolean(fillable.fill);
+      if (fillable.fill) inspFillColor.value = rgbToHex(fillable.fill);
+      inspFillColor.disabled = !fillable.fill;
+      const fa = fillable.fill ? getColorAlphaPercent(fillable.fill) : 100;
       inspFillAlpha.value = String(fa);
-      inspFillAlpha.disabled = !shape.fill;
+      inspFillAlpha.disabled = !fillable.fill;
       inspFillAlphaVal.textContent = `${fa}%`;
     }
 
-    inspStrokeEnabled.checked = Boolean(shape.stroke);
-    if (shape.stroke) inspStrokeColor.value = rgbToHex(shape.stroke);
-    inspStrokeColor.disabled = !shape.stroke;
-    const sw = roundNum(shape.strokeWeight ?? 2, 0);
+    inspStrokeEnabled.checked = Boolean(primary.stroke);
+    if (primary.stroke) inspStrokeColor.value = rgbToHex(primary.stroke);
+    inspStrokeColor.disabled = !primary.stroke;
+    const sw = roundNum(primary.strokeWeight ?? 2, 0);
     inspStrokeWeight.value = String(Math.max(0, Math.min(32, sw)));
-    inspStrokeWeight.disabled = !shape.stroke;
+    inspStrokeWeight.disabled = !primary.stroke;
     inspStrokeWeightVal.textContent = String(sw);
-    const sa = shape.stroke ? getColorAlphaPercent(shape.stroke) : 100;
+    const sa = primary.stroke ? getColorAlphaPercent(primary.stroke) : 100;
     inspStrokeAlpha.value = String(sa);
-    inspStrokeAlpha.disabled = !shape.stroke;
+    inspStrokeAlpha.disabled = !primary.stroke;
     inspStrokeAlphaVal.textContent = `${sa}%`;
   }
 
@@ -618,9 +667,9 @@ function renderLayersList() {
     const shape = shapes[i];
     const row = document.createElement('div');
     row.className = 'layer-item';
-    if (shape.id === state.selectedId) row.classList.add('selected');
+    if (isSelected(shape.id)) row.classList.add('selected');
     row.setAttribute('role', 'option');
-    row.setAttribute('aria-selected', String(shape.id === state.selectedId));
+    row.setAttribute('aria-selected', String(isSelected(shape.id)));
 
     const swatch = document.createElement('span');
     swatch.className = 'layer-swatch';
@@ -663,16 +712,19 @@ function renderLayersList() {
     btnRm.textContent = '×';
     btnRm.addEventListener('click', (e) => {
       e.stopPropagation();
-      state.selectedId = shape.id;
+      setSelection([shape.id]);
       deleteSelected();
     });
 
     actions.append(btnUp, btnDown, btnRm);
     row.append(swatch, name, actions);
-    row.addEventListener('click', () => {
+    row.addEventListener('click', (e) => {
       setTool('select');
-      state.selectedId = shape.id;
-      state.vertexEditMode = false;
+      if (e.shiftKey) {
+        toggleSelection(shape.id);
+      } else {
+        setSelection([shape.id]);
+      }
       syncStyleControlsFromSelection();
       updateMeta();
       renderOverlay();
@@ -956,6 +1008,76 @@ function renderPenDraft() {
   }
 }
 
+function renderGroupSelectionBox(shapes) {
+  for (const s of shapes) {
+    const b = getShapeBounds(s);
+    const pad = 3;
+    overlayEl.appendChild(
+      createSvgEl('rect', {
+        x: b.x - pad,
+        y: b.y - pad,
+        width: Math.max(8, b.w + pad * 2),
+        height: Math.max(8, b.h + pad * 2),
+        fill: 'none',
+        stroke: 'rgba(224, 71, 91, 0.75)',
+        'stroke-width': 1,
+        'pointer-events': 'none',
+      })
+    );
+  }
+  const cb = getCombinedBounds(shapes);
+  const pad = 6;
+  const x = cb.x - pad;
+  const y = cb.y - pad;
+  const w = Math.max(12, cb.w + pad * 2);
+  const h = Math.max(12, cb.h + pad * 2);
+  overlayEl.appendChild(
+    createSvgEl('rect', {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: 'none',
+      stroke: '#000000',
+      'stroke-width': 2.5,
+      'pointer-events': 'none',
+    })
+  );
+  overlayEl.appendChild(
+    createSvgEl('rect', {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: 'none',
+      stroke: '#ffffff',
+      'stroke-width': 1.25,
+      'stroke-dasharray': '5 4',
+      'pointer-events': 'none',
+    })
+  );
+}
+
+function renderMarquee(marquee) {
+  const x = Math.min(marquee.start.x, marquee.curr.x);
+  const y = Math.min(marquee.start.y, marquee.curr.y);
+  const w = Math.abs(marquee.curr.x - marquee.start.x);
+  const h = Math.abs(marquee.curr.y - marquee.start.y);
+  overlayEl.appendChild(
+    createSvgEl('rect', {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: 'rgba(224, 71, 91, 0.14)',
+      stroke: '#e0475b',
+      'stroke-width': 1.25,
+      'stroke-dasharray': '4 3',
+      'pointer-events': 'none',
+    })
+  );
+}
+
 function renderOverlay() {
   overlayEl.innerHTML = '';
   if (state.mode === 'custom') return;
@@ -983,24 +1105,37 @@ function renderOverlay() {
         })
       );
     }
-  } else if (
-    (state.drag?.kind === 'move' || state.drag?.kind === 'resize' || state.drag?.kind === 'vertex') &&
-    state.drag.previewShape
-  ) {
+  } else if (state.drag?.kind === 'move' && state.drag.previewShapes) {
+    for (const ps of state.drag.previewShapes) {
+      const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
+      if (ghost) overlayEl.appendChild(ghost);
+    }
+    renderSmartGuides();
+    if (state.drag.previewShapes.length === 1) {
+      renderSelectionHandles(state.drag.previewShapes[0]);
+    } else {
+      renderGroupSelectionBox(state.drag.previewShapes);
+    }
+    return;
+  } else if ((state.drag?.kind === 'resize' || state.drag?.kind === 'vertex') && state.drag.previewShape) {
     const ghost = renderShapeToOverlay(state.drag.previewShape, { opacity: 0.88 });
     if (ghost) overlayEl.appendChild(ghost);
     renderSmartGuides();
     renderSelectionHandles(state.drag.previewShape);
     return;
+  } else if (state.drag?.kind === 'marquee') {
+    renderMarquee(state.drag);
   }
 
   if (state.penDraft) {
     renderPenDraft();
   }
 
-  if (state.selectedId) {
-    const selected = getSelectedShape();
-    if (selected) renderSelectionHandles(selected);
+  const selected = getSelectedShapes();
+  if (selected.length === 1) {
+    renderSelectionHandles(selected[0]);
+  } else if (selected.length > 1) {
+    renderGroupSelectionBox(selected);
   }
 }
 
@@ -1162,10 +1297,7 @@ function handleCodeEdited(code) {
     }
     state.model = parsed.model;
     state.mode = 'model';
-    if (state.selectedId && !state.model.shapes.some((s) => s.id === state.selectedId)) {
-      state.selectedId = null;
-      state.vertexEditMode = false;
-    }
+    pruneSelection();
     svgEditor.setValue(modelToSVG(state.model), { silent: true });
     setBadge(svgBadgeEl, 'Live', 'synced');
     updateFrameDimensions();
@@ -1173,10 +1305,7 @@ function handleCodeEdited(code) {
   } else {
     state.mode = 'custom';
     state.generativeCode = code;
-    if (state.selectedId && !state.overlayShapes.some((s) => s.id === state.selectedId)) {
-      state.selectedId = null;
-      state.vertexEditMode = false;
-    }
+    pruneSelection();
     svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
     setBadge(svgBadgeEl, state.overlayShapes.length > 0 ? 'Overlay' : 'Paused', 'custom');
     updateFrameDimensions();
@@ -1210,14 +1339,12 @@ function handleSvgEdited(svgText) {
   pushHistory();
   if (state.mode === 'custom') {
     state.overlayShapes = parsed.model.shapes;
-    state.selectedId = null;
-    state.vertexEditMode = false;
+    clearSelection();
     applyActiveChange({ syncSvg: false, run: state.autoRun });
     return;
   }
   state.model = parsed.model;
-  state.selectedId = null;
-  state.vertexEditMode = false;
+  clearSelection();
   setBadge(svgBadgeEl, 'Live', 'synced');
   applyModelChange({ syncSvg: false, run: state.autoRun });
 }
@@ -1392,7 +1519,7 @@ function finishPenDraft({ closed = false } = {}) {
   };
   pushHistory();
   getActiveShapes().push(shape);
-  state.selectedId = shape.id;
+  setSelection([shape.id]);
   applyActiveChange({ previewShape: shape });
 }
 
@@ -1403,7 +1530,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
   if (state.tool === 'pen') {
     const pt = getCanvasCoords(event, { applySnap: true });
     if (!state.penDraft) {
-      state.selectedId = null;
+      clearSelection();
       state.penDraft = { points: [[pt.x, pt.y]], hover: pt };
       updateMeta();
       renderOverlay();
@@ -1464,30 +1591,45 @@ overlayEl.addEventListener('pointerdown', (event) => {
   if (state.tool === 'select') {
     const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (!hit) {
-      state.selectedId = null;
+      // Begin marquee box selection on empty canvas
       state.vertexEditMode = false;
-      state.drag = null;
+      const baseIds = event.shiftKey ? [...state.selectedIds] : [];
+      if (!event.shiftKey) state.selectedIds = [];
+      state.drag = {
+        kind: 'marquee',
+        pointerId: event.pointerId,
+        start: pt,
+        curr: pt,
+        baseIds,
+        moved: false,
+      };
       syncStyleControlsFromSelection();
       updateMeta();
       renderOverlay();
       return;
     }
 
-    if (hit.id !== state.selectedId) {
-      state.vertexEditMode = false;
+    if (event.shiftKey) {
+      toggleSelection(hit.id);
+    } else if (!isSelected(hit.id)) {
+      setSelection([hit.id]);
     }
-    state.selectedId = hit.id;
     syncStyleControlsFromSelection();
     updateMeta();
 
-    state.drag = {
-      kind: 'move',
-      pointerId: event.pointerId,
-      start: pt,
-      origShape: hit,
-      previewShape: hit,
-      moved: false,
-    };
+    const movingShapes = getSelectedShapes();
+    if (movingShapes.length > 0 && isSelected(hit.id)) {
+      state.drag = {
+        kind: 'move',
+        pointerId: event.pointerId,
+        start: pt,
+        origShapes: movingShapes.map(cloneShape),
+        previewShapes: movingShapes.map(cloneShape),
+        moved: false,
+      };
+    } else {
+      state.drag = null;
+    }
     updateOverlayClass();
     renderOverlay();
     return;
@@ -1495,8 +1637,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
 
   const style = currentStyleForTool(state.tool);
   const points = state.tool === 'pencil' ? [[pt.x, pt.y]] : [];
-  state.selectedId = null;
-  state.vertexEditMode = false;
+  clearSelection();
   updateMeta();
   state.drag = {
     kind: 'draw',
@@ -1518,7 +1659,7 @@ overlayEl.addEventListener('dblclick', (event) => {
     const pt = getCanvasCoords(event);
     const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (hit && hit.type === 'path') {
-      state.selectedId = hit.id;
+      setSelection([hit.id]);
       state.vertexEditMode = !state.vertexEditMode;
       syncStyleControlsFromSelection();
       updateMeta();
@@ -1566,6 +1707,27 @@ overlayEl.addEventListener('pointermove', (event) => {
     return;
   }
 
+  if (state.drag.kind === 'marquee') {
+    state.drag.curr = rawPt;
+    const box = {
+      x: Math.min(state.drag.start.x, rawPt.x),
+      y: Math.min(state.drag.start.y, rawPt.y),
+      w: Math.abs(rawPt.x - state.drag.start.x),
+      h: Math.abs(rawPt.y - state.drag.start.y),
+    };
+    if (box.w > 2 || box.h > 2) {
+      state.drag.moved = true;
+      const hitIds = getActiveShapes()
+        .filter((s) => boundsIntersect(getShapeBounds(s), box))
+        .map((s) => s.id);
+      setSelection([...state.drag.baseIds, ...hitIds]);
+      syncStyleControlsFromSelection();
+      updateMeta();
+    }
+    renderOverlay();
+    return;
+  }
+
   if (state.drag.kind === 'move') {
     let dx = rawPt.x - state.drag.start.x;
     let dy = rawPt.y - state.drag.start.y;
@@ -1575,8 +1737,31 @@ overlayEl.addEventListener('pointermove', (event) => {
       dy = Math.round(dy / step) * step;
     }
     if (Math.hypot(dx, dy) > 1) state.drag.moved = true;
-    const translated = translateShape(state.drag.origShape, dx, dy);
-    state.drag.previewShape = state.snapToGrid ? translated : snapMovedShapeToCenter(translated);
+    let movedShapes = state.drag.origShapes.map((s) => translateShape(s, dx, dy));
+    if (!state.snapToGrid) {
+      const cb = getCombinedBounds(movedShapes);
+      const cw = Number(state.model.width) || 800;
+      const ch = Number(state.model.height) || 600;
+      const cx = cb.x + cb.w / 2;
+      const cy = cb.y + cb.h / 2;
+      let sdx = 0;
+      let sdy = 0;
+      let gx = null;
+      let gy = null;
+      if (Math.abs(cx - cw / 2) <= 6) {
+        sdx = cw / 2 - cx;
+        gx = cw / 2;
+      }
+      if (Math.abs(cy - ch / 2) <= 6) {
+        sdy = ch / 2 - cy;
+        gy = ch / 2;
+      }
+      state.guides = { x: gx, y: gy };
+      if (sdx !== 0 || sdy !== 0) {
+        movedShapes = movedShapes.map((s) => translateShape(s, sdx, sdy));
+      }
+    }
+    state.drag.previewShapes = movedShapes;
     renderOverlay();
     return;
   }
@@ -1608,7 +1793,31 @@ function finishDrag(event) {
   state.guides = { x: null, y: null };
   updateOverlayClass();
 
-  if (drag.kind === 'move' || drag.kind === 'resize' || drag.kind === 'vertex') {
+  if (drag.kind === 'marquee') {
+    syncStyleControlsFromSelection();
+    updateMeta();
+    renderOverlay();
+    return;
+  }
+
+  if (drag.kind === 'move') {
+    if (drag.moved && drag.previewShapes?.length) {
+      pushHistory();
+      const shapes = getActiveShapes();
+      const map = new Map(drag.previewShapes.map((s) => [s.id, s]));
+      for (let i = 0; i < shapes.length; i++) {
+        if (map.has(shapes[i].id)) shapes[i] = map.get(shapes[i].id);
+      }
+      applyActiveChange({
+        previewShape: drag.previewShapes.length === 1 ? drag.previewShapes[0] : null,
+      });
+    } else {
+      renderOverlay();
+    }
+    return;
+  }
+
+  if (drag.kind === 'resize' || drag.kind === 'vertex') {
     if (drag.moved && drag.previewShape) {
       pushHistory();
       const shapes = getActiveShapes();
@@ -1688,8 +1897,7 @@ function setTool(tool) {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   }
   if (tool !== 'select') {
-    state.selectedId = null;
-    state.vertexEditMode = false;
+    clearSelection();
     syncStyleControlsFromSelection();
   }
   updateOverlayClass();
@@ -1753,8 +1961,7 @@ function switchMode(targetMode) {
   if (targetMode === 'generative' && state.mode === 'custom') return;
 
   pushHistory();
-  state.selectedId = null;
-  state.vertexEditMode = false;
+  clearSelection();
   state.penDraft = null;
 
   if (targetMode === 'draw') {
@@ -1785,15 +1992,13 @@ btnClear.addEventListener('click', () => {
   pushHistory();
   if (state.mode === 'custom') {
     state.overlayShapes = [];
-    state.selectedId = null;
-    state.vertexEditMode = false;
+    clearSelection();
     state.penDraft = null;
     applyActiveChange({ run: true });
     return;
   }
   state.model = createEmptyModel(state.model.width, state.model.height);
-  state.selectedId = null;
-  state.vertexEditMode = false;
+  clearSelection();
   state.penDraft = null;
   applyModelChange({ run: true });
 });
@@ -1931,11 +2136,11 @@ btnClearConsole.addEventListener('click', clearConsole);
 
 // Quick style bar & Inspector mutations
 function mutateSelectedStyle(updater, recordUndo = true) {
-  const shape = getSelectedShape();
-  if (!shape) return;
+  const selected = getSelectedShapes();
+  if (selected.length === 0) return;
   if (recordUndo) pushHistory();
-  updater(shape);
-  applyActiveChange({ run: true, previewShape: shape });
+  for (const s of selected) updater(s);
+  applyActiveChange({ run: true, previewShape: selected.length === 1 ? selected[0] : null });
 }
 
 fillEnabledEl.addEventListener('change', () => {
@@ -1993,8 +2198,7 @@ bgColorEl.addEventListener('input', () => {
 
 // Inspector controls
 btnDeselect.addEventListener('click', () => {
-  state.selectedId = null;
-  state.vertexEditMode = false;
+  clearSelection();
   syncStyleControlsFromSelection();
   updateMeta();
   renderOverlay();
@@ -2069,14 +2273,35 @@ inspStrokeAlpha.addEventListener('input', () => {
 
 for (const btn of alignButtons) {
   btn.addEventListener('click', () => {
-    const shape = getSelectedShape();
-    if (!shape) return;
+    const selected = getSelectedShapes();
+    if (selected.length === 0) return;
     pushHistory();
-    const aligned = alignShapeToCanvas(shape, btn.dataset.align, state.model.width, state.model.height);
     const shapes = getActiveShapes();
-    const idx = shapes.findIndex((s) => s.id === shape.id);
-    if (idx !== -1) shapes[idx] = aligned;
-    applyActiveChange({ run: true, previewShape: aligned });
+    if (selected.length === 1) {
+      const aligned = alignShapeToCanvas(selected[0], btn.dataset.align, state.model.width, state.model.height);
+      const idx = shapes.findIndex((s) => s.id === selected[0].id);
+      if (idx !== -1) shapes[idx] = aligned;
+      applyActiveChange({ run: true, previewShape: aligned });
+      return;
+    }
+    const cb = getCombinedBounds(selected);
+    let dx = 0;
+    let dy = 0;
+    const w = state.model.width;
+    const h = state.model.height;
+    switch (btn.dataset.align) {
+      case 'left': dx = -cb.x; break;
+      case 'centerX': dx = w / 2 - (cb.x + cb.w / 2); break;
+      case 'right': dx = w - (cb.x + cb.w); break;
+      case 'top': dy = -cb.y; break;
+      case 'centerY': dy = h / 2 - (cb.y + cb.h / 2); break;
+      case 'bottom': dy = h - (cb.y + cb.h); break;
+    }
+    const idSet = new Set(state.selectedIds);
+    for (let i = 0; i < shapes.length; i++) {
+      if (idSet.has(shapes[i].id)) shapes[i] = translateShape(shapes[i], dx, dy);
+    }
+    applyActiveChange({ run: true });
   });
 }
 
@@ -2092,12 +2317,33 @@ function reorderShape(id, delta) {
   applyActiveChange({ run: true });
 }
 
+function reorderSelected(delta) {
+  const selected = getSelectedShapes();
+  if (selected.length === 0) return;
+  const shapes = getActiveShapes();
+  const idSet = new Set(state.selectedIds);
+  pushHistory();
+  if (delta > 0) {
+    for (let i = shapes.length - 2; i >= 0; i--) {
+      if (idSet.has(shapes[i].id) && !idSet.has(shapes[i + 1].id)) {
+        [shapes[i], shapes[i + 1]] = [shapes[i + 1], shapes[i]];
+      }
+    }
+  } else {
+    for (let i = 1; i < shapes.length; i++) {
+      if (idSet.has(shapes[i].id) && !idSet.has(shapes[i - 1].id)) {
+        [shapes[i], shapes[i - 1]] = [shapes[i - 1], shapes[i]];
+      }
+    }
+  }
+  applyActiveChange({ run: true });
+}
+
 function applySnapshot(snap) {
   state.model = snap.model;
   state.overlayShapes = snap.overlayShapes || [];
   state.mode = snap.mode || 'model';
-  state.selectedId = null;
-  state.vertexEditMode = false;
+  clearSelection();
   if (state.mode === 'custom' && typeof snap.code === 'string' && snap.code) {
     jsEditor.setValue(snap.code, { silent: true });
   }
@@ -2118,23 +2364,28 @@ function redo() {
 }
 
 function duplicateSelected() {
-  const shape = getSelectedShape();
-  if (!shape) return;
+  const selected = getSelectedShapes();
+  if (selected.length === 0) return;
   pushHistory();
-  const copy = { ...translateShape(shape, 24, 24), id: nextShapeId() };
-  if (copy.fill) copy.fill = [...copy.fill];
-  if (copy.stroke) copy.stroke = [...copy.stroke];
-  getActiveShapes().push(copy);
-  state.selectedId = copy.id;
-  applyActiveChange({ run: true, previewShape: copy });
+  const shapes = getActiveShapes();
+  const newIds = [];
+  for (const shape of selected) {
+    const copy = { ...translateShape(shape, 24, 24), id: nextShapeId() };
+    if (copy.fill) copy.fill = [...copy.fill];
+    if (copy.stroke) copy.stroke = [...copy.stroke];
+    shapes.push(copy);
+    newIds.push(copy.id);
+  }
+  setSelection(newIds);
+  applyActiveChange({ run: true });
 }
 
 function deleteSelected() {
-  if (!state.selectedId) return;
+  if (state.selectedIds.length === 0) return;
   pushHistory();
-  setActiveShapes(getActiveShapes().filter((s) => s.id !== state.selectedId));
-  state.selectedId = null;
-  state.vertexEditMode = false;
+  const idSet = new Set(state.selectedIds);
+  setActiveShapes(getActiveShapes().filter((s) => !idSet.has(s.id)));
+  clearSelection();
   applyActiveChange({ run: true });
 }
 
@@ -2144,8 +2395,8 @@ btnDuplicate.addEventListener('click', duplicateSelected);
 btnDelete.addEventListener('click', deleteSelected);
 inspDup.addEventListener('click', duplicateSelected);
 inspDel.addEventListener('click', deleteSelected);
-inspForward.addEventListener('click', () => state.selectedId && reorderShape(state.selectedId, 1));
-inspBackward.addEventListener('click', () => state.selectedId && reorderShape(state.selectedId, -1));
+inspForward.addEventListener('click', () => reorderSelected(1));
+inspBackward.addEventListener('click', () => reorderSelected(-1));
 
 // ── Keyboard Shortcuts ───────────────────────────────────────────
 function isTypingTarget(target) {
@@ -2189,8 +2440,20 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (mod && event.key.toLowerCase() === 'a') {
+    if (state.mode === 'model') {
+      event.preventDefault();
+      setTool('select');
+      setSelection(getActiveShapes().map((s) => s.id));
+      syncStyleControlsFromSelection();
+      updateMeta();
+      renderOverlay();
+    }
+    return;
+  }
+
   if (mod && event.key.toLowerCase() === 'd') {
-    if (state.selectedId && state.mode === 'model') {
+    if (state.selectedIds.length > 0 && state.mode === 'model') {
       event.preventDefault();
       duplicateSelected();
     }
@@ -2204,18 +2467,22 @@ window.addEventListener('keydown', (event) => {
   }
 
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
-    const shape = state.mode === 'model' ? getSelectedShape() : null;
-    if (shape) {
+    const selected = state.mode === 'model' ? getSelectedShapes() : [];
+    if (selected.length > 0) {
       event.preventDefault();
       const step = event.shiftKey ? 10 : 1;
       const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
       const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
       pushHistory();
       const shapes = getActiveShapes();
-      const idx = shapes.findIndex((s) => s.id === shape.id);
-      const moved = translateShape(shape, dx, dy);
-      if (idx !== -1) shapes[idx] = moved;
-      applyActiveChange({ run: true, previewShape: moved });
+      const idSet = new Set(state.selectedIds);
+      for (let i = 0; i < shapes.length; i++) {
+        if (idSet.has(shapes[i].id)) shapes[i] = translateShape(shapes[i], dx, dy);
+      }
+      applyActiveChange({
+        run: true,
+        previewShape: selected.length === 1 ? shapes.find((s) => s.id === selected[0].id) : null,
+      });
     }
     return;
   }
@@ -2248,10 +2515,10 @@ window.addEventListener('keydown', (event) => {
       setTool('interact');
       break;
     case '[':
-      if (state.selectedId) reorderShape(state.selectedId, -1);
+      if (state.selectedIds.length > 0) reorderSelected(-1);
       break;
     case ']':
-      if (state.selectedId) reorderShape(state.selectedId, 1);
+      if (state.selectedIds.length > 0) reorderSelected(1);
       break;
     case 'escape':
       if (state.penDraft) {
@@ -2267,8 +2534,8 @@ window.addEventListener('keydown', (event) => {
         syncInspector();
         updateMeta();
         renderOverlay();
-      } else if (state.selectedId) {
-        state.selectedId = null;
+      } else if (state.selectedIds.length > 0) {
+        clearSelection();
         syncStyleControlsFromSelection();
         updateMeta();
         renderOverlay();
@@ -2276,7 +2543,7 @@ window.addEventListener('keydown', (event) => {
       break;
     case 'delete':
     case 'backspace':
-      if (state.selectedId) {
+      if (state.selectedIds.length > 0) {
         event.preventDefault();
         deleteSelected();
       }
