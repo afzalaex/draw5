@@ -250,6 +250,35 @@ const consoleOutputEl = document.getElementById('console-output');
 const btnClearConsole = document.getElementById('btn-clear-console');
 
 // ── State ────────────────────────────────────────────────────────
+let guideSeq = 1;
+
+function createUniqueGuideId(existing = []) {
+  const used = new Set(existing.map((g) => g.id));
+  let id = `g-${Date.now().toString(36)}-${guideSeq++}`;
+  while (used.has(id)) {
+    id = `g-${Date.now().toString(36)}-${guideSeq++}`;
+  }
+  return id;
+}
+
+function sanitizeUserGuides(rawGuides) {
+  if (!Array.isArray(rawGuides)) return [];
+  const used = new Set();
+  const clean = [];
+  for (const item of rawGuides) {
+    if (!item || (item.axis !== 'x' && item.axis !== 'y')) continue;
+    const pos = Number(item.pos);
+    if (!Number.isFinite(pos)) continue;
+    let id = typeof item.id === 'string' && item.id ? item.id : createUniqueGuideId(clean);
+    if (used.has(id)) {
+      id = createUniqueGuideId(clean);
+    }
+    used.add(id);
+    clean.push({ id, axis: item.axis, pos: roundNum(pos, 0) });
+  }
+  return clean;
+}
+
 function loadInitialState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -259,7 +288,7 @@ function loadInitialState() {
         return {
           model: parsed.model,
           overlayShapes: Array.isArray(parsed.overlayShapes) ? parsed.overlayShapes : [],
-          userGuides: Array.isArray(parsed.userGuides) ? parsed.userGuides : [],
+          userGuides: sanitizeUserGuides(parsed.userGuides),
           showGuides: parsed.showGuides !== false,
           generativeCode:
             typeof parsed.generativeCode === 'string' && parsed.generativeCode.trim()
@@ -311,6 +340,7 @@ const state = {
   snapToGrid: false,
   showGuides: initial.showGuides,
   userGuides: initial.userGuides,
+  hoveredGuideId: null,
   smartGuides: [],
   gridStep: 20,
   hasError: false,
@@ -759,14 +789,16 @@ function renderGuidesList() {
     input.value = String(roundNum(g.pos, 0));
     input.dataset.guideInput = g.id;
     input.setAttribute('aria-label', `${g.axis === 'x' ? 'Vertical' : 'Horizontal'} guide position`);
-    input.addEventListener('change', () => {
+    const applyGuideInput = (persist = false) => {
       const val = Number(input.value);
       if (Number.isFinite(val)) {
         g.pos = roundNum(val, 0);
-        persistState();
+        if (persist) persistState();
         renderOverlay();
       }
-    });
+    };
+    input.addEventListener('input', () => applyGuideInput(false));
+    input.addEventListener('change', () => applyGuideInput(true));
 
     const rm = document.createElement('button');
     rm.type = 'button';
@@ -961,56 +993,148 @@ function renderGridOverlay() {
   overlayEl.appendChild(g);
 }
 
-function getOverlayStrokeScale() {
+function getOverlayViewportMapping() {
   const rect = overlayEl.getBoundingClientRect();
-  const { width: w } = getDisplaySize();
-  return Math.max(0.2, rect.width / w);
+  const { width: w, height: h } = getDisplaySize();
+  const scale = Math.min(rect.width / Math.max(1, w), rect.height / Math.max(1, h));
+  const offsetX = rect.left + (rect.width - w * scale) / 2;
+  const offsetY = rect.top + (rect.height - h * scale) / 2;
+  return { rect, w, h, scale: Math.max(0.05, scale), offsetX, offsetY };
+}
+
+function getOverlayStrokeScale() {
+  return Math.max(0.2, getOverlayViewportMapping().scale);
+}
+
+function findUserGuideAt(clientX, clientY, tolerancePx = 10) {
+  if (!state.showGuides || state.mode === 'custom' || state.tool === 'interact') return null;
+  if (state.userGuides.length === 0) return null;
+  const { rect, w, h, scale, offsetX, offsetY } = getOverlayViewportMapping();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  let best = null;
+  let bestDist = tolerancePx;
+  for (const guide of state.userGuides) {
+    const pos = Number(guide.pos);
+    if (!Number.isFinite(pos)) continue;
+    const isVert = guide.axis === 'x';
+    const clampedPos = Math.max(0, Math.min(isVert ? w : h, pos));
+    const screenCoord = isVert ? offsetX + clampedPos * scale : offsetY + clampedPos * scale;
+    const dist = Math.abs((isVert ? clientX : clientY) - screenCoord);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = guide;
+    }
+  }
+  return best;
 }
 
 function renderUserGuides() {
   if (!state.showGuides || state.userGuides.length === 0) return;
   const { width: w, height: h } = getDisplaySize();
   const scale = getOverlayStrokeScale();
-  const strokeW = roundNum(1.25 / scale, 2);
-  const hitW = roundNum(14 / scale, 1);
+  const hitHalf = roundNum(10 / scale, 1);
   const dash = `${roundNum(6 / scale, 1)} ${roundNum(4 / scale, 1)}`;
+  const tickLen = roundNum(6 / scale, 1);
   const interactive = state.tool !== 'interact';
+  const activeGuideId = state.drag?.kind === 'guide' ? state.drag.guideId : null;
 
   const grp = createSvgEl('g');
   for (const guide of state.userGuides) {
+    const pos = Number(guide.pos);
+    if (!Number.isFinite(pos)) continue;
     const isVert = guide.axis === 'x';
-    const x1 = isVert ? guide.pos : 0;
-    const y1 = isVert ? 0 : guide.pos;
-    const x2 = isVert ? guide.pos : w;
-    const y2 = isVert ? h : guide.pos;
+    const limit = isVert ? w : h;
+    const isActive = guide.id === activeGuideId;
+    const isHovered = !activeGuideId && guide.id === state.hoveredGuideId;
+    const willRemove = isActive && (pos <= 0 || pos >= limit);
+    const strokeColor = willRemove ? '#e0475b' : isActive || isHovered ? '#7cc4ff' : '#4da6ff';
+    const strokeW = roundNum((isActive || isHovered ? 1.8 : 1.25) / scale, 2);
 
-    grp.appendChild(
-      createSvgEl('line', {
-        x1,
-        y1,
-        x2,
-        y2,
-        stroke: '#4da6ff',
-        'stroke-width': strokeW,
-        'stroke-dasharray': dash,
-        'pointer-events': 'none',
-      })
-    );
+    const x1 = isVert ? pos : 0;
+    const y1 = isVert ? 0 : pos;
+    const x2 = isVert ? pos : w;
+    const y2 = isVert ? h : pos;
+
+    const lineAttrs = {
+      x1,
+      y1,
+      x2,
+      y2,
+      stroke: strokeColor,
+      'stroke-width': strokeW,
+      'pointer-events': 'none',
+    };
+    if (!isActive && !isHovered) {
+      lineAttrs['stroke-dasharray'] = dash;
+    }
+    grp.appendChild(createSvgEl('line', lineAttrs));
+
+    if (isActive || isHovered) {
+      // Subtle edge handles showing which axis the guide slides along
+      if (isVert) {
+        grp.appendChild(
+          createSvgEl('rect', {
+            x: pos - tickLen / 2,
+            y: 0,
+            width: tickLen,
+            height: roundNum(4 / scale, 1),
+            fill: strokeColor,
+            'pointer-events': 'none',
+          })
+        );
+        grp.appendChild(
+          createSvgEl('rect', {
+            x: pos - tickLen / 2,
+            y: h - roundNum(4 / scale, 1),
+            width: tickLen,
+            height: roundNum(4 / scale, 1),
+            fill: strokeColor,
+            'pointer-events': 'none',
+          })
+        );
+      } else {
+        grp.appendChild(
+          createSvgEl('rect', {
+            x: 0,
+            y: pos - tickLen / 2,
+            width: roundNum(4 / scale, 1),
+            height: tickLen,
+            fill: strokeColor,
+            'pointer-events': 'none',
+          })
+        );
+        grp.appendChild(
+          createSvgEl('rect', {
+            x: w - roundNum(4 / scale, 1),
+            y: pos - tickLen / 2,
+            width: roundNum(4 / scale, 1),
+            height: tickLen,
+            fill: strokeColor,
+            'pointer-events': 'none',
+          })
+        );
+      }
+    }
 
     if (interactive) {
-      grp.appendChild(
-        createSvgEl('line', {
-          x1,
-          y1,
-          x2,
-          y2,
-          stroke: 'rgba(0, 0, 0, 0)',
-          'stroke-width': hitW,
-          'pointer-events': 'stroke',
-          'data-guide-id': guide.id,
-          style: `cursor: ${isVert ? 'ew-resize' : 'ns-resize'}`,
-        })
-      );
+      const rx = isVert ? Math.max(0, pos - hitHalf) : 0;
+      const ry = isVert ? 0 : Math.max(0, pos - hitHalf);
+      const rw = isVert ? Math.min(w, pos + hitHalf) - rx : w;
+      const rh = isVert ? h : Math.min(h, pos + hitHalf) - ry;
+      if (rw > 0 && rh > 0) {
+        grp.appendChild(
+          createSvgEl('rect', {
+            x: rx,
+            y: ry,
+            width: rw,
+            height: rh,
+            fill: 'rgba(77, 166, 255, 0.001)',
+            'pointer-events': 'all',
+            'data-guide-id': guide.id,
+            style: `cursor: ${isVert ? 'ew-resize' : 'ns-resize'}`,
+          })
+        );
+      }
     }
   }
   overlayEl.appendChild(grp);
@@ -1878,50 +2002,40 @@ function finishPenDraft({ closed = false } = {}) {
   applyActiveChange({ previewShape: shape });
 }
 
+function detachGuideWindowListeners() {
+  window.removeEventListener('pointermove', onGuideWindowMove);
+  window.removeEventListener('pointerup', onGuideWindowUp);
+  window.removeEventListener('pointercancel', onGuideWindowUp);
+}
+
+function onGuideWindowMove(event) {
+  if (!state.drag || state.drag.kind !== 'guide' || state.drag.pointerId !== event.pointerId) return;
+  const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
+  if (!guide) return;
+  const { width: w, height: h } = getDisplaySize();
+  const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !event.altKey });
+  const pos = guide.axis === 'x' ? pt.x : pt.y;
+  if (pos === state.drag.origPos && !state.drag.moved) return;
+  state.drag.moved = true;
+  const limit = guide.axis === 'x' ? w : h;
+  guide.pos = pos;
+  const removeHint = pos <= 0 || pos >= limit ? ' (release to remove)' : '';
+  cursorCoordsEl.textContent =
+    guide.axis === 'x' ? `guide x: ${pos}${removeHint}` : `guide y: ${pos}${removeHint}`;
+  const inputEl = guidesListEl.querySelector(`input[data-guide-input="${guide.id}"]`);
+  if (inputEl) inputEl.value = String(pos);
+  renderOverlay();
+}
+
+function onGuideWindowUp(event) {
+  if (!state.drag || state.drag.kind !== 'guide' || state.drag.pointerId !== event.pointerId) return;
+  finishDrag(event);
+}
+
 overlayEl.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || state.tool === 'interact') return;
+  if (event.button !== 0 || state.tool === 'interact' || state.mode === 'custom') return;
 
-  // Pen tool click-to-place anchor points (click start point to close)
-  if (state.tool === 'pen') {
-    const pt = getCanvasCoords(event, { applySnap: true });
-    if (!state.penDraft) {
-      clearSelection();
-      state.penDraft = { points: [[pt.x, pt.y]], hover: pt };
-      updateMeta();
-      renderOverlay();
-      return;
-    }
-    const first = state.penDraft.points[0];
-    if (state.penDraft.points.length >= 3 && Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14) {
-      finishPenDraft({ closed: true });
-      return;
-    }
-    const last = state.penDraft.points[state.penDraft.points.length - 1];
-    if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 2) {
-      state.penDraft.points.push([pt.x, pt.y]);
-    }
-    updateMeta();
-    renderOverlay();
-    return;
-  }
-
-  // User guide hit check (draggable from any drawing tool except Interact)
-  const guideAttr = event.target?.getAttribute?.('data-guide-id');
-  if (guideAttr) {
-    const guide = state.userGuides.find((g) => g.id === guideAttr);
-    if (guide) {
-      overlayEl.setPointerCapture(event.pointerId);
-      state.drag = {
-        kind: 'guide',
-        pointerId: event.pointerId,
-        guideId: guide.id,
-        axis: guide.axis,
-      };
-      return;
-    }
-  }
-
-  // Direct handle hit check (vertex or resize handle)
+  // Direct handle hit check (vertex or resize handle take priority over guides)
   const vertexAttr = event.target?.getAttribute?.('data-vertex-index');
   if (vertexAttr !== null && vertexAttr !== undefined) {
     const selected = getSelectedShape();
@@ -1954,6 +2068,67 @@ overlayEl.addEventListener('pointerdown', (event) => {
       };
       return;
     }
+  }
+
+  // If closing an active Pen path by clicking its start anchor, let Pen win
+  const closingPenDraft = (() => {
+    if (state.tool !== 'pen' || !state.penDraft || state.penDraft.points.length < 3) return false;
+    const pt = getCanvasCoords(event, { applySnap: true });
+    const first = state.penDraft.points[0];
+    return Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14;
+  })();
+
+  // User guide hit check (coordinate-based so it works reliably from any tool except Interact)
+  if (!closingPenDraft) {
+    const attrId = event.target?.getAttribute?.('data-guide-id');
+    const hitGuide =
+      findUserGuideAt(event.clientX, event.clientY, 10) ||
+      (attrId ? state.userGuides.find((g) => g.id === attrId) : null);
+    if (hitGuide) {
+      const prevHovered = state.hoveredGuideId;
+      state.drag = {
+        kind: 'guide',
+        pointerId: event.pointerId,
+        guideId: hitGuide.id,
+        axis: hitGuide.axis,
+        origPos: hitGuide.pos,
+        moved: false,
+      };
+      state.hoveredGuideId = hitGuide.id;
+      overlayEl.style.cursor = hitGuide.axis === 'x' ? 'ew-resize' : 'ns-resize';
+      try {
+        overlayEl.setPointerCapture(event.pointerId);
+      } catch (_) {}
+      window.addEventListener('pointermove', onGuideWindowMove);
+      window.addEventListener('pointerup', onGuideWindowUp);
+      window.addEventListener('pointercancel', onGuideWindowUp);
+      if (prevHovered !== hitGuide.id) renderOverlay();
+      return;
+    }
+  }
+
+  // Pen tool click-to-place anchor points (click start point to close)
+  if (state.tool === 'pen') {
+    const pt = getCanvasCoords(event, { applySnap: true });
+    if (!state.penDraft) {
+      clearSelection();
+      state.penDraft = { points: [[pt.x, pt.y]], hover: pt };
+      updateMeta();
+      renderOverlay();
+      return;
+    }
+    const first = state.penDraft.points[0];
+    if (state.penDraft.points.length >= 3 && Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14) {
+      finishPenDraft({ closed: true });
+      return;
+    }
+    const last = state.penDraft.points[state.penDraft.points.length - 1];
+    if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 2) {
+      state.penDraft.points.push([pt.x, pt.y]);
+    }
+    updateMeta();
+    renderOverlay();
+    return;
   }
 
   overlayEl.setPointerCapture(event.pointerId);
@@ -2026,9 +2201,14 @@ overlayEl.addEventListener('dblclick', (event) => {
     finishPenDraft({ closed: false });
     return;
   }
-  const guideAttr = event.target?.getAttribute?.('data-guide-id');
-  if (guideAttr) {
-    state.userGuides = state.userGuides.filter((g) => g.id !== guideAttr);
+  const attrId = event.target?.getAttribute?.('data-guide-id');
+  const hitGuide =
+    findUserGuideAt(event.clientX, event.clientY, 10) ||
+    (attrId ? state.userGuides.find((g) => g.id === attrId) : null);
+  if (hitGuide) {
+    state.userGuides = state.userGuides.filter((g) => g.id !== hitGuide.id);
+    if (state.hoveredGuideId === hitGuide.id) state.hoveredGuideId = null;
+    overlayEl.style.cursor = '';
     persistState();
     renderGuidesList();
     renderOverlay();
@@ -2058,9 +2238,24 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (!state.drag) {
-    if (state.tool === 'select' && !event.target?.getAttribute?.('data-handle')) {
-      const hit = hitTestShapes(getActiveShapes(), rawPt.x, rawPt.y);
-      overlayEl.classList.toggle('mode-grab', Boolean(hit));
+    const onHandle =
+      Boolean(event.target?.hasAttribute?.('data-handle')) ||
+      Boolean(event.target?.hasAttribute?.('data-vertex-index'));
+    const hoveredGuide = onHandle ? null : findUserGuideAt(event.clientX, event.clientY, 10);
+    const nextHoverId = hoveredGuide ? hoveredGuide.id : null;
+    if (hoveredGuide) {
+      overlayEl.style.cursor = hoveredGuide.axis === 'x' ? 'ew-resize' : 'ns-resize';
+      overlayEl.classList.remove('mode-grab');
+    } else {
+      overlayEl.style.cursor = '';
+      if (state.tool === 'select' && !onHandle) {
+        const hit = hitTestShapes(getActiveShapes(), rawPt.x, rawPt.y);
+        overlayEl.classList.toggle('mode-grab', Boolean(hit));
+      }
+    }
+    if (nextHoverId !== state.hoveredGuideId) {
+      state.hoveredGuideId = nextHoverId;
+      renderOverlay();
     }
     return;
   }
@@ -2068,15 +2263,7 @@ overlayEl.addEventListener('pointermove', (event) => {
   if (state.drag.pointerId !== event.pointerId) return;
 
   if (state.drag.kind === 'guide') {
-    const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
-    if (guide) {
-      const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !event.altKey });
-      guide.pos = guide.axis === 'x' ? pt.x : pt.y;
-      cursorCoordsEl.textContent = guide.axis === 'x' ? `guide x: ${guide.pos}` : `guide y: ${guide.pos}`;
-      const inputEl = guidesListEl.querySelector(`input[data-guide-input="${guide.id}"]`);
-      if (inputEl) inputEl.value = String(guide.pos);
-      renderOverlay();
-    }
+    // Handled by window-level pointermove listener for smooth tracking outside the frame
     return;
   }
 
@@ -2182,12 +2369,16 @@ function finishDrag(event) {
   updateOverlayClass();
 
   if (drag.kind === 'guide') {
+    detachGuideWindowListeners();
+    if (!drag.moved) return;
+    overlayEl.style.cursor = '';
     const { width: w, height: h } = getDisplaySize();
     const guide = state.userGuides.find((g) => g.id === drag.guideId);
     if (guide) {
       const limit = guide.axis === 'x' ? w : h;
       if (guide.pos <= 0 || guide.pos >= limit) {
         state.userGuides = state.userGuides.filter((g) => g.id !== guide.id);
+        if (state.hoveredGuideId === guide.id) state.hoveredGuideId = null;
       }
     }
     persistState();
@@ -2266,6 +2457,11 @@ overlayEl.addEventListener('pointercancel', finishDrag);
 overlayEl.addEventListener('pointerleave', () => {
   if (!state.drag) {
     cursorCoordsEl.textContent = 'x: —, y: —';
+    overlayEl.style.cursor = '';
+    if (state.hoveredGuideId !== null) {
+      state.hoveredGuideId = null;
+      renderOverlay();
+    }
   }
 });
 
@@ -2351,10 +2547,21 @@ btnGuides.addEventListener('click', () => {
 
 function addUserGuide(axis) {
   const { width: w, height: h } = getDisplaySize();
-  const pos = roundNum(axis === 'x' ? w / 2 : h / 2, 0);
+  const limit = axis === 'x' ? w : h;
+  let pos = roundNum(limit / 2, 0);
+  const existing = state.userGuides.filter((g) => g.axis === axis).map((g) => g.pos);
+  // Avoid stacking new guides directly on top of an existing guide at the same position
+  const step = Math.max(20, Math.round(limit * 0.08));
+  let tries = 0;
+  while (existing.some((p) => Math.abs(p - pos) < 12) && tries < 12) {
+    tries++;
+    const delta = Math.ceil(tries / 2) * step * (tries % 2 === 1 ? -1 : 1);
+    const candidate = roundNum(limit / 2 + delta, 0);
+    if (candidate > 20 && candidate < limit - 20) pos = candidate;
+  }
   state.showGuides = true;
   btnGuides.setAttribute('aria-pressed', 'true');
-  state.userGuides.push({ id: nextShapeId('g'), axis, pos });
+  state.userGuides.push({ id: createUniqueGuideId(state.userGuides), axis, pos });
   persistState();
   renderGuidesList();
   renderOverlay();
@@ -2957,6 +3164,15 @@ window.addEventListener('keydown', (event) => {
         updateMeta();
         renderOverlay();
       } else if (state.drag) {
+        if (state.drag.kind === 'guide') {
+          detachGuideWindowListeners();
+          const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
+          if (guide && Number.isFinite(state.drag.origPos)) {
+            guide.pos = state.drag.origPos;
+          }
+          overlayEl.style.cursor = '';
+          renderGuidesList();
+        }
         state.drag = null;
         state.guides = { x: null, y: null };
         renderOverlay();
