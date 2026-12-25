@@ -757,6 +757,7 @@ function renderGuidesList() {
     input.type = 'number';
     input.step = '1';
     input.value = String(roundNum(g.pos, 0));
+    input.dataset.guideInput = g.id;
     input.setAttribute('aria-label', `${g.axis === 'x' ? 'Vertical' : 'Horizontal'} guide position`);
     input.addEventListener('change', () => {
       const val = Number(input.value);
@@ -970,10 +971,10 @@ function renderUserGuides() {
   if (!state.showGuides || state.userGuides.length === 0) return;
   const { width: w, height: h } = getDisplaySize();
   const scale = getOverlayStrokeScale();
-  const strokeW = roundNum(1 / scale, 2);
-  const hitW = roundNum(10 / scale, 1);
+  const strokeW = roundNum(1.25 / scale, 2);
+  const hitW = roundNum(14 / scale, 1);
   const dash = `${roundNum(6 / scale, 1)} ${roundNum(4 / scale, 1)}`;
-  const interactive = state.tool === 'select';
+  const interactive = state.tool !== 'interact';
 
   const grp = createSvgEl('g');
   for (const guide of state.userGuides) {
@@ -1003,8 +1004,9 @@ function renderUserGuides() {
           y1,
           x2,
           y2,
-          stroke: 'transparent',
+          stroke: 'rgba(0, 0, 0, 0)',
           'stroke-width': hitW,
+          'pointer-events': 'stroke',
           'data-guide-id': guide.id,
           style: `cursor: ${isVert ? 'ew-resize' : 'ns-resize'}`,
         })
@@ -1903,9 +1905,9 @@ overlayEl.addEventListener('pointerdown', (event) => {
     return;
   }
 
-  // User guide hit check (drag custom guide lines in Select mode)
+  // User guide hit check (draggable from any drawing tool except Interact)
   const guideAttr = event.target?.getAttribute?.('data-guide-id');
-  if (guideAttr && state.tool === 'select') {
+  if (guideAttr) {
     const guide = state.userGuides.find((g) => g.id === guideAttr);
     if (guide) {
       overlayEl.setPointerCapture(event.pointerId);
@@ -2024,15 +2026,15 @@ overlayEl.addEventListener('dblclick', (event) => {
     finishPenDraft({ closed: false });
     return;
   }
+  const guideAttr = event.target?.getAttribute?.('data-guide-id');
+  if (guideAttr) {
+    state.userGuides = state.userGuides.filter((g) => g.id !== guideAttr);
+    persistState();
+    renderGuidesList();
+    renderOverlay();
+    return;
+  }
   if (state.tool === 'select') {
-    const guideAttr = event.target?.getAttribute?.('data-guide-id');
-    if (guideAttr) {
-      state.userGuides = state.userGuides.filter((g) => g.id !== guideAttr);
-      persistState();
-      renderGuidesList();
-      renderOverlay();
-      return;
-    }
     const pt = getCanvasCoords(event);
     const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (hit && hit.type === 'path') {
@@ -2071,7 +2073,8 @@ overlayEl.addEventListener('pointermove', (event) => {
       const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !event.altKey });
       guide.pos = guide.axis === 'x' ? pt.x : pt.y;
       cursorCoordsEl.textContent = guide.axis === 'x' ? `guide x: ${guide.pos}` : `guide y: ${guide.pos}`;
-      renderGuidesList();
+      const inputEl = guidesListEl.querySelector(`input[data-guide-input="${guide.id}"]`);
+      if (inputEl) inputEl.value = String(guide.pos);
       renderOverlay();
     }
     return;
