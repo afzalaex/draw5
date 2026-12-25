@@ -2788,7 +2788,7 @@ btnOpenP5.addEventListener('click', async () => {
   if (ok) {
     p5ModalTitleEl.textContent = 'Code copied';
     p5ModalBodyEl.innerHTML =
-      "<code>sketch.js</code> is copied to your clipboard. Click below and we'll open <code>editor.p5js.org</code> — just paste it in to run or save.";
+      "<code>sketch.js</code> is copied to your clipboard. Click below and we'll open <code>editor.p5js.org</code>. Just paste it in to run or save.";
   } else {
     p5ModalTitleEl.textContent = 'Opening p5.js Editor';
     p5ModalBodyEl.innerHTML =
