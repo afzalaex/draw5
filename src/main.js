@@ -21,7 +21,6 @@ import {
 } from './model.js';
 import { bakeShapesIntoP5, emitOverlayDrawBody, modelToP5, tryParseP5ToModel } from './codegen.js';
 import { modelToSVG, svgToModel } from './svg.js';
-import { SKETCH_PRESETS } from './presets.js';
 import { createSketchRunner } from './runner.js';
 import { createCodeEditor } from './editor.js';
 
@@ -29,6 +28,40 @@ const STORAGE_KEY = 'draw5:v1';
 const THEME_KEY = 'draw5:theme';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_HISTORY = 50;
+
+const DEFAULT_GENERATIVE_CODE = `function setup() {
+  createCanvas(800, 600);
+  noLoop();
+}
+
+function draw() {
+  background(8);
+  const cols = 22;
+  const rows = 16;
+  const cellW = width / cols;
+  const cellH = height / rows;
+
+  noiseSeed(42);
+  strokeCap(SQUARE);
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const cx = (x + 0.5) * cellW;
+      const cy = (y + 0.5) * cellH;
+      const n = noise(x * 0.14, y * 0.14);
+      const angle = n * TWO_PI * 1.5;
+      const len = map(n, 0, 1, 6, cellW * 0.72);
+
+      stroke(n > 0.58 ? color(224, 71, 91) : color(235));
+      strokeWeight(map(n, 0, 1, 1, 3.5));
+
+      const dx = cos(angle) * len * 0.5;
+      const dy = sin(angle) * len * 0.5;
+      line(cx - dx, cy - dy, cx + dx, cy + dy);
+    }
+  }
+}
+`;
 
 const TOOL_HINTS = {
   select: 'Click to select · drag corners to resize · double-click path to edit points',
@@ -51,15 +84,14 @@ const overlayEl = document.getElementById('draw-overlay');
 const customBannerEl = document.getElementById('custom-banner');
 const btnBannerBake = document.getElementById('btn-banner-bake');
 const btnBannerInteract = document.getElementById('btn-banner-interact');
-const btnBannerReset = document.getElementById('btn-banner-reset');
 
 const toolButtons = Array.from(document.querySelectorAll('.tool-btn'));
 const btnRun = document.getElementById('btn-run');
 const toggleAutoRun = document.getElementById('toggle-autorun');
+const btnModeDraw = document.getElementById('btn-mode-draw');
+const btnModeGen = document.getElementById('btn-mode-gen');
 const btnToggleInspector = document.getElementById('btn-toggle-inspector');
 const btnToggleSvg = document.getElementById('btn-toggle-svg');
-const btnPresets = document.getElementById('btn-presets');
-const menuPresets = document.getElementById('menu-presets');
 const btnExport = document.getElementById('btn-export');
 const menuExport = document.getElementById('menu-export');
 const btnExportJs = document.getElementById('btn-export-js');
@@ -149,6 +181,10 @@ function loadInitialState() {
         return {
           model: parsed.model,
           overlayShapes: Array.isArray(parsed.overlayShapes) ? parsed.overlayShapes : [],
+          generativeCode:
+            typeof parsed.generativeCode === 'string' && parsed.generativeCode.trim()
+              ? parsed.generativeCode
+              : DEFAULT_GENERATIVE_CODE,
           code: typeof parsed.code === 'string' ? parsed.code : modelToP5(parsed.model),
           mode: parsed.mode === 'custom' ? 'custom' : 'model',
         };
@@ -160,6 +196,7 @@ function loadInitialState() {
   return {
     model: starter,
     overlayShapes: [],
+    generativeCode: DEFAULT_GENERATIVE_CODE,
     code: modelToP5(starter),
     mode: 'model',
   };
@@ -178,6 +215,7 @@ const initial = loadInitialState();
 const state = {
   model: initial.model,
   overlayShapes: initial.overlayShapes,
+  generativeCode: initial.generativeCode,
   mode: initial.mode, // 'model' | 'custom'
   theme: loadInitialTheme(),
   tool: 'circle',
@@ -212,25 +250,6 @@ let codeDebounceTimer = null;
 let svgDebounceTimer = null;
 let pendingClearTimer = null;
 
-// ── Build Static Menus ───────────────────────────────────────────
-for (const preset of SKETCH_PRESETS) {
-  const item = document.createElement('button');
-  item.type = 'button';
-  item.className = 'dropdown-item dropdown-item-col';
-  item.setAttribute('role', 'menuitem');
-  const title = document.createElement('span');
-  title.textContent = preset.name;
-  const desc = document.createElement('span');
-  desc.className = 'dropdown-hint';
-  desc.textContent = `${preset.description} · ${preset.type === 'model' ? 'synced' : 'code'}`;
-  item.append(title, desc);
-  item.addEventListener('click', () => {
-    closeAllMenus();
-    loadPreset(preset);
-  });
-  menuPresets.appendChild(item);
-}
-
 // ── Helpers ──────────────────────────────────────────────────────
 function persistState() {
   try {
@@ -239,6 +258,7 @@ function persistState() {
       JSON.stringify({
         model: state.model,
         overlayShapes: state.overlayShapes,
+        generativeCode: state.generativeCode,
         code: jsEditor.getValue(),
         mode: state.mode,
       })
@@ -287,14 +307,19 @@ function setBadge(el, text, variant) {
 }
 
 function setSyncStatus() {
+  const isGen = state.mode === 'custom';
   if (state.hasError) {
     setBadge(syncBadgeEl, 'Error', 'error');
-  } else if (state.mode === 'custom') {
-    setBadge(syncBadgeEl, 'Custom code', 'custom');
+  } else if (isGen) {
+    setBadge(syncBadgeEl, 'Generative', 'custom');
   } else {
     setBadge(syncBadgeEl, 'Synced', 'synced');
   }
-  customBannerEl.hidden = state.mode !== 'custom';
+  btnModeDraw.classList.toggle('active', !isGen);
+  btnModeDraw.setAttribute('aria-pressed', String(!isGen));
+  btnModeGen.classList.toggle('active', isGen);
+  btnModeGen.setAttribute('aria-pressed', String(isGen));
+  customBannerEl.hidden = !isGen;
   updateOverlayClass();
 }
 
@@ -1049,9 +1074,10 @@ function applyModelChange({
   previewShape = null,
   syncJs = true,
   syncSvg = true,
+  clearOverlay = true,
 } = {}) {
   state.mode = 'model';
-  state.overlayShapes = [];
+  if (clearOverlay) state.overlayShapes = [];
   const code = modelToP5(state.model);
   if (syncJs) {
     jsEditor.setValue(code, { silent: true });
@@ -1125,12 +1151,14 @@ function handleCodeEdited(code) {
     syncStyleControlsFromSelection();
   } else {
     state.mode = 'custom';
+    state.generativeCode = code;
     if (state.selectedId && !state.overlayShapes.some((s) => s.id === state.selectedId)) {
       state.selectedId = null;
       state.vertexEditMode = false;
     }
     svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
     setBadge(svgBadgeEl, state.overlayShapes.length > 0 ? 'Overlay' : 'Paused', 'custom');
+    updateFrameDimensions();
     syncStyleControlsFromSelection();
   }
 
@@ -1610,9 +1638,7 @@ overlayEl.addEventListener('pointerleave', () => {
 
 // ── Toolbar, Menus & Controls ────────────────────────────────────
 function closeAllMenus() {
-  menuPresets.hidden = true;
   menuExport.hidden = true;
-  btnPresets.setAttribute('aria-expanded', 'false');
   btnExport.setAttribute('aria-expanded', 'false');
 }
 
@@ -1622,11 +1648,6 @@ function toggleMenu(btn, menu) {
   menu.hidden = !willOpen;
   btn.setAttribute('aria-expanded', String(willOpen));
 }
-
-btnPresets.addEventListener('click', (e) => {
-  e.stopPropagation();
-  toggleMenu(btnPresets, menuPresets);
-});
 
 btnExport.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -1710,33 +1731,38 @@ function resizeCanvas(w, h) {
 canvasWInput.addEventListener('change', () => resizeCanvas(canvasWInput.value, state.model.height));
 canvasHInput.addEventListener('change', () => resizeCanvas(state.model.width, canvasHInput.value));
 
-function loadPreset(preset) {
-  if (preset.type === 'model') {
-    pushHistory();
-    state.model = preset.buildModel();
-    state.overlayShapes = [];
-    state.selectedId = null;
-    state.vertexEditMode = false;
-    state.penDraft = null;
-    applyModelChange({ run: true });
+function switchMode(targetMode) {
+  if (targetMode === 'draw' && state.mode === 'model') return;
+  if (targetMode === 'generative' && state.mode === 'custom') return;
+
+  pushHistory();
+  state.selectedId = null;
+  state.vertexEditMode = false;
+  state.penDraft = null;
+
+  if (targetMode === 'draw') {
+    // Save current generative code before switching back to Draw mode
+    if (state.mode === 'custom') {
+      state.generativeCode = jsEditor.getValue();
+    }
+    applyModelChange({ run: true, clearOverlay: false });
   } else {
-    pushHistory();
     state.mode = 'custom';
-    state.overlayShapes = [];
-    state.selectedId = null;
-    state.vertexEditMode = false;
-    state.penDraft = null;
-    jsEditor.setValue(preset.code, { silent: true });
+    const code = state.generativeCode || DEFAULT_GENERATIVE_CODE;
+    jsEditor.setValue(code, { silent: true });
     svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
-    setBadge(svgBadgeEl, 'Paused', 'custom');
+    setBadge(svgBadgeEl, state.overlayShapes.length > 0 ? 'Overlay' : 'Paused', 'custom');
     updateFrameDimensions();
     syncStyleControlsFromSelection();
     updateMeta();
     setSyncStatus();
     persistState();
-    runSketch(preset.code);
+    runSketch(code);
   }
 }
+
+btnModeDraw.addEventListener('click', () => switchMode('draw'));
+btnModeGen.addEventListener('click', () => switchMode('generative'));
 
 btnClear.addEventListener('click', () => {
   pushHistory();
@@ -1761,6 +1787,7 @@ btnBannerBake.addEventListener('click', () => {
   const baked = bakeShapesIntoP5(jsEditor.getValue(), state.overlayShapes);
   pushHistory();
   state.overlayShapes = [];
+  state.generativeCode = baked;
   state.selectedId = null;
   state.vertexEditMode = false;
   state.penDraft = null;
@@ -1776,12 +1803,6 @@ btnBannerBake.addEventListener('click', () => {
 });
 
 btnBannerInteract.addEventListener('click', () => setTool('interact'));
-btnBannerReset.addEventListener('click', () => {
-  pushHistory();
-  state.selectedId = null;
-  state.vertexEditMode = false;
-  applyModelChange({ run: true });
-});
 
 function applyTheme(nextTheme) {
   state.theme = nextTheme === 'light' ? 'light' : 'dark';

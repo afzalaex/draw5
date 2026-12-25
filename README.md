@@ -11,7 +11,7 @@ Everything runs locally in the browser with no backend, no database, and no auth
 - **Direct canvas editing**: drag-to-resize corner handles, line endpoint handles, polygon/path vertex editing (double-click any path), `Shift`-constrain squares/circles/45° angles, and arrow-key nudging (`Shift` = `10px`).
 - **Drawing tools**: `Select` (`V`), `Pencil` (`B` — freehand), `Pen` (`P` — click-to-place vector path/polygon), `Circle` (`C`), `Ellipse` (`E`), `Rect` (`R`), `Line` (`L`), and `Interact` (`I`).
 - **Inspector & Layers**: numeric position/size inputs, fill/stroke colors and opacity (`0–100%`), stroke weight, canvas width/height, grid overlay + snap-to-grid + center guides, shape alignment, z-order layer controls, duplicate (`Ctrl/⌘+D`), and undo/redo.
-- **Presets & exports**: editable + generative p5.js starter presets, `Copy` buttons, and export to **JS**, **SVG**, or **PNG**.
+- **Draw vs Generative toggle**: flip cleanly between non-generative **Draw** mode (editable shapes synced 3 ways) and **Generative** mode (live p5.js loops/noise with freehand overlay drawing preserved across switches), with `Copy` buttons and export to **JS**, **SVG**, or **PNG**.
 - **Themes & editors**: Dark/Light theme toggle with CodeMirror 6 (`JetBrains Mono`), syntax highlighting, and live error/console reporting.
 
 ## Development
