@@ -164,6 +164,12 @@ const svgEditorHost = document.getElementById('svg-editor');
 const btnCopyJs = document.getElementById('btn-copy-js');
 const btnOpenP5 = document.getElementById('btn-open-p5');
 const btnCopySvg = document.getElementById('btn-copy-svg');
+const p5ModalEl = document.getElementById('p5-modal');
+const p5ModalTitleEl = document.getElementById('p5-modal-title');
+const p5ModalBodyEl = document.getElementById('p5-modal-body');
+const p5ModalCloseBtn = document.getElementById('p5-modal-close');
+const p5ModalCancelBtn = document.getElementById('p5-modal-cancel');
+const p5ModalOpenLink = document.getElementById('p5-modal-open');
 
 const consoleBarEl = document.getElementById('console-bar');
 const consoleTitleEl = document.getElementById('console-title');
@@ -1851,29 +1857,33 @@ async function copyWithFeedback(button, text, doneLabel = 'Copied') {
   return ok;
 }
 
-btnCopyJs.addEventListener('click', () => copyWithFeedback(btnCopyJs, jsEditor.getValue()));
-btnOpenP5.addEventListener('click', () => {
-  const code = jsEditor.getValue();
-  // Copy synchronously before opening the tab so both clipboard focus and the popup gesture succeed.
-  const synced = copyTextSync(code);
-  const clipPromise = navigator.clipboard?.writeText
-    ? navigator.clipboard.writeText(code).then(() => true).catch(() => synced)
-    : Promise.resolve(synced);
-  window.open('https://editor.p5js.org/', '_blank', 'noopener,noreferrer');
+function closeP5Modal() {
+  p5ModalEl.hidden = true;
+}
 
-  const orig = btnOpenP5.textContent;
-  clipPromise.then((ok) => {
-    btnOpenP5.textContent = ok ? 'Copied · Paste' : 'Failed';
-    setTimeout(() => {
-      btnOpenP5.textContent = orig;
-    }, ok ? 2400 : 1200);
-    appendConsole(
-      ok ? 'log' : 'warn',
-      ok
-        ? 'Copied sketch.js — paste it into editor.p5js.org to run or save there.'
-        : 'Opened editor.p5js.org (clipboard copy failed — use Copy button).'
-    );
-  });
+p5ModalCloseBtn.addEventListener('click', closeP5Modal);
+p5ModalCancelBtn.addEventListener('click', closeP5Modal);
+p5ModalOpenLink.addEventListener('click', () => {
+  setTimeout(closeP5Modal, 0);
+});
+p5ModalEl.addEventListener('click', (event) => {
+  if (event.target === p5ModalEl) closeP5Modal();
+});
+
+btnCopyJs.addEventListener('click', () => copyWithFeedback(btnCopyJs, jsEditor.getValue()));
+btnOpenP5.addEventListener('click', async () => {
+  const ok = await copyText(jsEditor.getValue());
+  if (ok) {
+    p5ModalTitleEl.textContent = 'Code copied';
+    p5ModalBodyEl.innerHTML =
+      '<code>sketch.js</code> has been copied to your clipboard. Open the p5.js Web Editor and paste it in to run or save your sketch.';
+  } else {
+    p5ModalTitleEl.textContent = 'Open p5.js Editor';
+    p5ModalBodyEl.innerHTML =
+      'Could not access the clipboard automatically. Use <code>Copy</code> in the editor header, then paste into <code>editor.p5js.org</code>.';
+  }
+  p5ModalEl.hidden = false;
+  p5ModalOpenLink.focus();
 });
 btnCopySvg.addEventListener('click', () => {
   const content =
@@ -2165,6 +2175,10 @@ window.addEventListener('keydown', (event) => {
 
   if (event.key === 'Escape') {
     closeAllMenus();
+    if (!p5ModalEl.hidden) {
+      closeP5Modal();
+      return;
+    }
   }
 
   if (isTypingTarget(event.target)) return;

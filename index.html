@@ -407,6 +407,30 @@
           </footer>
         </section>
       </main>
+
+      <div id="p5-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="p5-modal-title" hidden>
+        <div class="modal-card">
+          <div class="modal-head">
+            <h2 id="p5-modal-title" class="modal-title">Code copied</h2>
+            <button type="button" id="p5-modal-close" class="modal-close" aria-label="Close dialog">×</button>
+          </div>
+          <p id="p5-modal-body" class="modal-body">
+            <code>sketch.js</code> has been copied to your clipboard. Open the p5.js Web Editor and paste it in to run or save your sketch.
+          </p>
+          <div class="modal-actions">
+            <button type="button" id="p5-modal-cancel" class="action-btn">Cancel</button>
+            <a
+              id="p5-modal-open"
+              class="action-btn action-primary modal-link-btn"
+              href="https://editor.p5js.org/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open p5.js Editor ↗
+            </a>
+          </div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>
