@@ -1,18 +1,24 @@
-# draw5
+# Draw5
 
-Minimal live authoring tool connecting **direct canvas drawing**, **p5.js code**, and **editable SVG**.
+Draw-meets-code studio built on [p5.js](https://p5js.org) — sketch directly on canvas while live JavaScript and SVG stay in sync.
 
 Everything runs locally in the browser with no backend, no database, and no auth. User code executes inside a sandboxed `<iframe sandbox="allow-scripts">` (no `allow-same-origin`) in p5.js instance mode.
 
+## Modes
+
+- **Draw** (default) — Hybrid visual + code workspace with 3-way live sync (`canvas ↔ sketch.js ↔ sketch.svg`). Opens on the **Select** tool with both **sketch.js** (`Editable JS`) and **sketch.svg** (`Editable XML`) visible. Uses a warm persistent p5.js iframe so edits, undo/redo, and manual runs update in place without flashing blank. Starter sketch is a static `1000×1000` pastel grid.
+- **Generative** — Pure p5.js code workspace with drawing chrome hidden, SVG disabled, and a slim note bar clarifying that canvas drawing is disabled and it works just like p5.js. Uses double-buffered iframe swaps so rerunning never flashes blank, while keeping its canvas dimensions isolated from **Draw** mode. Starter sketch is a `1000×1000` twisted radial rings sketch.
+
+Both modes persist independently in `localStorage` (`draw5:v3`), so switching back and forth preserves your work.
+
 ## Features
 
-- **3-way live sync**: draw or edit shapes on the canvas ↔ edit `sketch.js` ↔ edit `sketch.svg`.
-- **Draw vs Generative toggle**: flip cleanly between non-generative **Draw** mode (full drawing tools, Inspector, Layers, and 3-way SVG/p5.js sync) and distraction-free **Generative** mode (pure p5.js editor UI with drawing tools hidden, interactive canvas, and SVG disabled), preserving both sides across switches.
-- **Direct canvas editing**: drag-to-resize corner handles, line endpoint handles, polygon/path vertex editing (double-click any path), `Shift`-constrain squares/circles/45° angles, and arrow-key nudging (`Shift` = `10px`).
-- **Drawing tools**: `Select` (`V`), `Pencil` (`B` — freehand), `Pen` (`P` — click-to-place vector path/polygon), `Circle` (`C`), `Ellipse` (`E`), `Rect` (`R`), `Line` (`L`), and `Interact` (`I`).
-- **Inspector & Layers**: numeric position/size inputs, fill/stroke colors and opacity (`0–100%`), stroke weight, canvas width/height, grid overlay + snap-to-grid + center guides, shape alignment, z-order layer controls, duplicate (`Ctrl/⌘+D`), and undo/redo.
-- **Exports**: `Copy` and **`Open in p5 ↗`** buttons (copies `sketch.js` and opens `editor.p5js.org`), plus export to **JS**, **SVG** (in Draw mode), or **PNG**.
-- **Themes & editors**: Dark/Light theme toggle with CodeMirror 6 (`JetBrains Mono`), syntax highlighting, and live error/console reporting.
+- **Direct canvas editing & multi-selection**: marquee drag selection, `Shift+Click` (canvas and Layers), `Ctrl/⌘+A` to select all, group move/align/style/reorder/duplicate/delete as one undo step, corner resize handles, line endpoint handles, path vertex editing (double-click any path), `Shift`-constrain squares/circles/45° lines, and arrow-key nudging (`Shift` = `10px`).
+- **Drawing tools**: `Select` (`V`, default), `Pencil` (`B` — freehand), `Pen` (`P` — click-to-place vector path/polygon), `Circle` (`C`), `Ellipse` (`E`), `Rect` (`R`), `Line` (`L`), and `Interact` (`I`).
+- **Grid & guides**: joined `Grid` toggle + step selector (`10` / `20` / `40` / `50 px`), `Snap` toggle, and `Guides` eye toggle (open when shown, closed when hidden). Includes smart alignment guides while moving/resizing plus draggable custom vertical/horizontal guides (draggable from any tool except `Interact`, `Alt` bypasses snapping, double-click or drag to an edge to remove, live numeric inputs in the Inspector, excluded from JS/SVG/PNG exports).
+- **Inspector & Layers**: canvas dimensions, background color, fill/stroke colors and alpha (`0–100%`), stroke weight, alignment buttons, z-order controls, always-visible `Duplicate` / `Delete` toolbar actions, undo/redo, and resizable split pane.
+- **Exports & p5.js handoff**: `Copy` and **`Open in p5 ↗`** confirmation modal (copies `sketch.js` and opens `editor.p5js.org`), plus export to **JS**, **SVG** (in Draw mode), and **PNG**.
+- **Themes & typography**: Dark/Light theme toggle (`draw5:theme`) with pre-paint boot styling to avoid refresh flash, `Departure Mono` for the **Draw5** logotype and footer (`BUILT ON P5JS · FROM AEX DESIGNS`), `Inter` for UI controls, and `JetBrains Mono` for CodeMirror 6 editors with live console/error reporting.
 
 ## Development
 
@@ -31,12 +37,20 @@ npm run build
 
 | Key | Action |
 | --- | --- |
-| `V` / `B` / `P` / `C` / `E` / `R` / `L` / `I` | Switch tools (`B` Pencil, `P` Pen) |
-| `Arrow` / `Shift+Arrow` | Nudge selected shape (`1px` / `10px`) |
-| `Ctrl/⌘+D` | Duplicate selected shape |
+| `V` / `B` / `P` / `C` / `E` / `R` / `L` / `I` | Switch tools (`V` Select, `B` Pencil, `P` Pen) |
+| `Shift+Click` / Drag empty canvas | Multi-select shapes |
+| `Ctrl/⌘+A` | Select all shapes (Draw mode) |
+| `Arrow` / `Shift+Arrow` | Nudge selected shape(s) (`1px` / `10px`) |
+| `Alt` (while dragging) | Bypass guide/grid snapping |
+| `Ctrl/⌘+D` | Duplicate selected shape(s) |
 | `Ctrl/⌘+Z` / `Ctrl/⌘+Shift+Z` | Undo / Redo |
 | `[` / `]` | Send backward / Bring forward |
-| `Delete` / `Backspace` | Delete selected shape |
+| `Delete` / `Backspace` | Delete selected shape(s) |
 | `Ctrl/⌘+Enter` | Run sketch immediately |
 | `Enter` / `Double-click` (Pen tool) | Finish open path (`Shift+Enter` or click start to close) |
-| `Esc` | Deselect / cancel active draw or vertex edit |
+| `Double-click` (guide line) | Remove custom guide |
+| `Esc` | Cancel drag/draft, exit vertex edit, or deselect |
+
+---
+
+Built on [p5.js](https://p5js.org) · From [Aex Designs](https://aex.design)
