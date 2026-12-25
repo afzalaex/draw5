@@ -2555,9 +2555,31 @@ for (const btn of toolButtons) {
   btn.addEventListener('click', () => setTool(btn.dataset.tool));
 }
 
-btnRun.addEventListener('click', () => {
-  runSketch(jsEditor.getValue());
-});
+function handleManualRun() {
+  const code = jsEditor.getValue();
+  if (state.mode === 'model') {
+    const parsed = tryParseP5ToModel(code, {
+      width: state.model.width,
+      height: state.model.height,
+    });
+    if (parsed.ok) {
+      state.model = parsed.model;
+      pruneSelection();
+      svgEditor.setValue(modelToSVG(state.model), { silent: true });
+      setBadge(svgBadgeEl, 'Live', 'synced');
+      updateFrameDimensions();
+      syncStyleControlsFromSelection();
+      updateMeta();
+      setSyncStatus();
+      persistState();
+      renderLiveModel();
+      return;
+    }
+  }
+  runSketch(code);
+}
+
+btnRun.addEventListener('click', handleManualRun);
 
 toggleAutoRun.addEventListener('change', () => {
   state.autoRun = toggleAutoRun.checked;
@@ -3105,7 +3127,7 @@ window.addEventListener('keydown', (event) => {
 
   if (mod && event.key === 'Enter') {
     event.preventDefault();
-    runSketch(jsEditor.getValue());
+    handleManualRun();
     return;
   }
 

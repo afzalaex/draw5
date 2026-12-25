@@ -319,22 +319,80 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
 export function createSketchRunner({ host, onReady, onError, onConsole }) {
   let activeIframe = null;
   let activeKind = null; // 'model' | 'code'
+  let loadingIframe = null;
+  let loadingKind = null; // 'model' | 'code'
   let modelReady = false;
   let pendingModel = null;
   let currentRunId = 0;
   let pngReqSeq = 0;
+  const retiringIframes = new Set();
   const pendingPngs = new Map();
   const p5Url = resolveP5ScriptUrl();
 
+  function removeIframe(el) {
+    if (!el) return;
+    retiringIframes.delete(el);
+    el.remove();
+  }
+
+  function clearRetiring() {
+    for (const el of Array.from(retiringIframes)) {
+      el.remove();
+      retiringIframes.delete(el);
+    }
+  }
+
+  function abortLoadingIframe() {
+    if (loadingIframe) {
+      removeIframe(loadingIframe);
+      loadingIframe = null;
+      loadingKind = null;
+    }
+  }
+
+  function promoteLoadingIframe({ immediateRemovePrev = false } = {}) {
+    if (!loadingIframe) return;
+    const prev = activeIframe;
+    const next = loadingIframe;
+    const nextKind = loadingKind;
+
+    next.style.opacity = '1';
+    next.style.pointerEvents = '';
+    activeIframe = next;
+    activeKind = nextKind;
+    loadingIframe = null;
+    loadingKind = null;
+
+    if (prev && prev !== next) {
+      if (immediateRemovePrev) {
+        removeIframe(prev);
+      } else {
+        // Keep previous frame visible for 1 composite frame so the swap never flashes blank
+        retiringIframes.add(prev);
+        requestAnimationFrame(() => {
+          removeIframe(prev);
+        });
+      }
+    }
+  }
+
   function handleMessage(event) {
-    if (!activeIframe || event.source !== activeIframe.contentWindow) return;
+    const sourceIframe = loadingIframe && event.source === loadingIframe.contentWindow
+      ? loadingIframe
+      : activeIframe && event.source === activeIframe.contentWindow
+      ? activeIframe
+      : null;
+    if (!sourceIframe) return;
     const data = event.data;
     if (!data || data.source !== 'draw5-runner' || data.runId !== currentRunId) return;
 
     if (data.type === 'ready') {
+      if (sourceIframe === loadingIframe) {
+        promoteLoadingIframe();
+      }
       if (activeKind === 'model') {
         modelReady = true;
-        if (pendingModel) {
+        if (pendingModel && activeIframe?.contentWindow) {
           const modelToFlush = pendingModel;
           pendingModel = null;
           activeIframe.contentWindow.postMessage(
@@ -345,6 +403,9 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
       }
       onReady?.({ width: data.width, height: data.height });
     } else if (data.type === 'error') {
+      if (sourceIframe === loadingIframe) {
+        promoteLoadingIframe({ immediateRemovePrev: true });
+      }
       onError?.({ message: data.message, line: data.line ?? null });
     } else if (data.type === 'console') {
       onConsole?.({ level: data.level, message: data.message });
@@ -375,8 +436,29 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     }
   }
 
+  function mountBufferedIframe(srcdoc, kind) {
+    abortLoadingIframe();
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.setAttribute('title', 'p5.js sketch preview');
+    iframe.className = 'sketch-iframe';
+    if (activeIframe) {
+      // Keep the previous rendered canvas visible until the new iframe reports ready
+      iframe.style.opacity = '0';
+      iframe.style.pointerEvents = 'none';
+    }
+    iframe.srcdoc = srcdoc;
+    loadingIframe = iframe;
+    loadingKind = kind;
+    host.appendChild(iframe);
+  }
+
   function renderModel(model) {
-    if (activeIframe && activeKind === 'model') {
+    if (loadingIframe && loadingKind === 'model') {
+      pendingModel = model;
+      return;
+    }
+    if (!loadingIframe && activeIframe && activeKind === 'model') {
       if (modelReady && activeIframe.contentWindow) {
         activeIframe.contentWindow.postMessage(
           { source: 'draw5-host', type: 'draw-model', model },
@@ -392,23 +474,9 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     const runId = currentRunId;
     rejectAllPending('Sketch switched to Draw mode.');
 
-    if (activeIframe) {
-      activeIframe.remove();
-      activeIframe = null;
-    }
-
-    activeKind = 'model';
     modelReady = false;
     pendingModel = null;
-
-    const iframe = document.createElement('iframe');
-    iframe.setAttribute('sandbox', 'allow-scripts');
-    iframe.setAttribute('title', 'p5.js sketch preview');
-    iframe.className = 'sketch-iframe';
-    iframe.srcdoc = buildModelSrcdoc(model, p5Url, runId);
-
-    activeIframe = iframe;
-    host.appendChild(iframe);
+    mountBufferedIframe(buildModelSrcdoc(model, p5Url, runId), 'model');
   }
 
   function run(code, overlayCode = '') {
@@ -416,27 +484,14 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     const runId = currentRunId;
     rejectAllPending('Sketch restarted before PNG export completed.');
 
-    if (activeIframe) {
-      activeIframe.remove();
-      activeIframe = null;
-    }
-
-    activeKind = 'code';
     modelReady = false;
     pendingModel = null;
-
-    const iframe = document.createElement('iframe');
-    iframe.setAttribute('sandbox', 'allow-scripts');
-    iframe.setAttribute('title', 'p5.js sketch preview');
-    iframe.className = 'sketch-iframe';
-    iframe.srcdoc = buildCodeSrcdoc(code, overlayCode, p5Url, runId);
-
-    activeIframe = iframe;
-    host.appendChild(iframe);
+    mountBufferedIframe(buildCodeSrcdoc(code, overlayCode, p5Url, runId), 'code');
   }
 
   function exportPng() {
-    if (!activeIframe || !activeIframe.contentWindow) {
+    const targetIframe = activeIframe || loadingIframe;
+    if (!targetIframe || !targetIframe.contentWindow) {
       return Promise.reject(new Error('No active sketch canvas.'));
     }
     const requestId = ++pngReqSeq;
@@ -446,7 +501,7 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
         reject(new Error('PNG export timed out.'));
       }, 2000);
       pendingPngs.set(requestId, { resolve, reject, timer });
-      activeIframe.contentWindow.postMessage(
+      targetIframe.contentWindow.postMessage(
         { source: 'draw5-host', type: 'request-png', requestId },
         '*'
       );
@@ -456,8 +511,10 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
   function destroy() {
     window.removeEventListener('message', handleMessage);
     rejectAllPending('Runner destroyed.');
+    abortLoadingIframe();
+    clearRetiring();
     if (activeIframe) {
-      activeIframe.remove();
+      removeIframe(activeIframe);
       activeIframe = null;
     }
     activeKind = null;
