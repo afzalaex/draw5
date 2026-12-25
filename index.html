@@ -32,11 +32,19 @@
             </svg>
             <span>Select</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="pen" title="Freehand pen (P)" aria-label="Pen tool">
+          <button type="button" class="tool-btn" data-tool="pencil" title="Freehand pencil (B)" aria-label="Pencil tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M17 3l4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+              <path d="M15 5l4 4" />
+            </svg>
+            <span>Pencil</span>
+          </button>
+          <button type="button" class="tool-btn" data-tool="pen" title="Pen tool (P) · Click points, click start to close, Enter to finish open path" aria-label="Pen tool">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
               <path d="M12 19l7-7 3 3-7 7-3-3z" />
               <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
               <path d="M2 2l7.586 7.586" />
+              <circle cx="11" cy="11" r="1.5" />
             </svg>
             <span>Pen</span>
           </button>
@@ -63,12 +71,6 @@
               <line x1="5" y1="19" x2="19" y2="5" />
             </svg>
             <span>Line</span>
-          </button>
-          <button type="button" class="tool-btn" data-tool="polygon" title="Polygon (G) · Click vertices, Enter or click start to close" aria-label="Polygon tool">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter">
-              <polygon points="12,3 21,9.5 17.5,20 6.5,20 3,9.5" />
-            </svg>
-            <span>Poly</span>
           </button>
           <span class="toolbar-sep" aria-hidden="true"></span>
           <button type="button" class="tool-btn" data-tool="interact" title="Interact with live sketch (I)" aria-label="Interact with sketch">
@@ -221,8 +223,6 @@
                       <input type="number" id="canvas-h" min="50" max="4000" step="10" value="600" />
                     </label>
                   </div>
-
-                  <div class="size-chips" id="size-chips"></div>
 
                   <div class="inspector-row">
                     <span class="field-label">Background</span>

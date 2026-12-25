@@ -8,8 +8,8 @@ Everything runs locally in the browser with no backend, no database, and no auth
 
 - **3-way live sync**: draw or edit shapes on the canvas ↔ edit `sketch.js` ↔ edit `sketch.svg`.
 - **Direct canvas editing**: drag-to-resize corner handles, line endpoint handles, polygon/path vertex editing (double-click any path), `Shift`-constrain squares/circles/45° angles, and arrow-key nudging (`Shift` = `10px`).
-- **Drawing tools**: `Select` (`V`), `Pen` (`P`), `Circle` (`C`), `Ellipse` (`E`), `Rect` (`R`), `Line` (`L`), `Polygon` (`G`), and `Interact` (`I`).
-- **Inspector & Layers**: numeric position/size inputs, fill/stroke colors and opacity (`0–100%`), stroke weight, canvas size presets, grid overlay + snap-to-grid + center guides, shape alignment, z-order layer controls, duplicate (`Ctrl/⌘+D`), and undo/redo.
+- **Drawing tools**: `Select` (`V`), `Pencil` (`B` — freehand), `Pen` (`P` — click-to-place vector path/polygon), `Circle` (`C`), `Ellipse` (`E`), `Rect` (`R`), `Line` (`L`), and `Interact` (`I`).
+- **Inspector & Layers**: numeric position/size inputs, fill/stroke colors and opacity (`0–100%`), stroke weight, canvas width/height, grid overlay + snap-to-grid + center guides, shape alignment, z-order layer controls, duplicate (`Ctrl/⌘+D`), and undo/redo.
 - **Presets & exports**: editable + generative p5.js starter presets, `Copy` buttons, and export to **JS**, **SVG**, or **PNG**.
 - **Themes & editors**: Dark/Light theme toggle with CodeMirror 6 (`JetBrains Mono`), syntax highlighting, and live error/console reporting.
 
@@ -30,12 +30,12 @@ npm run build
 
 | Key | Action |
 | --- | --- |
-| `V` / `P` / `C` / `E` / `R` / `L` / `G` / `I` | Switch tools |
+| `V` / `B` / `P` / `C` / `E` / `R` / `L` / `I` | Switch tools (`B` Pencil, `P` Pen) |
 | `Arrow` / `Shift+Arrow` | Nudge selected shape (`1px` / `10px`) |
 | `Ctrl/⌘+D` | Duplicate selected shape |
 | `Ctrl/⌘+Z` / `Ctrl/⌘+Shift+Z` | Undo / Redo |
 | `[` / `]` | Send backward / Bring forward |
 | `Delete` / `Backspace` | Delete selected shape |
 | `Ctrl/⌘+Enter` | Run sketch immediately |
-| `Enter` (Polygon tool) | Finish current polygon |
+| `Enter` / `Double-click` (Pen tool) | Finish open path (`Shift+Enter` or click start to close) |
 | `Esc` | Deselect / cancel active draw or vertex edit |

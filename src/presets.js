@@ -1,13 +1,5 @@
 import { cloneModel, nextShapeId } from './model.js';
 
-export const CANVAS_PRESETS = [
-  { label: '800 × 600', width: 800, height: 600 },
-  { label: '1080 × 1080', width: 1080, height: 1080 },
-  { label: '1080 × 1350', width: 1080, height: 1350 },
-  { label: '1280 × 720', width: 1280, height: 720 },
-  { label: '600 × 600', width: 600, height: 600 },
-];
-
 export const SKETCH_PRESETS = [
   {
     id: 'aex-poster',

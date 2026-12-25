@@ -20,7 +20,7 @@ import {
 } from './model.js';
 import { modelToP5, tryParseP5ToModel } from './codegen.js';
 import { modelToSVG, svgToModel } from './svg.js';
-import { CANVAS_PRESETS, SKETCH_PRESETS } from './presets.js';
+import { SKETCH_PRESETS } from './presets.js';
 import { createSketchRunner } from './runner.js';
 import { createCodeEditor } from './editor.js';
 
@@ -31,12 +31,12 @@ const MAX_HISTORY = 50;
 
 const TOOL_HINTS = {
   select: 'Click to select · drag corners to resize · double-click path to edit points',
-  pen: 'Drag to sketch a freehand path',
+  pencil: 'Drag to sketch a freehand stroke',
+  pen: 'Click to place points · click start to close · Enter or double-click to finish open',
   circle: 'Drag outward from center to draw a circle',
   ellipse: 'Drag to draw an ellipse · Shift to lock circle',
   rect: 'Drag to draw a rectangle · Shift for square',
   line: 'Drag to draw a line · Shift to snap 45°',
-  polygon: 'Click to place vertices · click first point or press Enter to close',
   interact: 'Pointer events pass through to the live p5.js sketch',
 };
 
@@ -87,7 +87,6 @@ const inspectorCanvasSection = document.getElementById('inspector-canvas-section
 const inspectorShapeSection = document.getElementById('inspector-shape-section');
 const canvasWInput = document.getElementById('canvas-w');
 const canvasHInput = document.getElementById('canvas-h');
-const sizeChipsEl = document.getElementById('size-chips');
 const bgColorEl = document.getElementById('bg-color');
 const bgHexEl = document.getElementById('bg-hex');
 const gridStepEl = document.getElementById('grid-step');
@@ -197,7 +196,7 @@ const state = {
   undoStack: [],
   redoStack: [],
   drag: null, // draw | move | resize | vertex
-  polygonDraft: null, // { points: [[x, y], ...], hover: {x, y} | null }
+  penDraft: null, // { points: [[x, y], ...], hover: {x, y} | null }
   guides: { x: null, y: null },
   pendingShapePreview: null,
 };
@@ -208,18 +207,7 @@ let codeDebounceTimer = null;
 let svgDebounceTimer = null;
 let pendingClearTimer = null;
 
-// ── Build Static Menus & Chips ───────────────────────────────────
-for (const preset of CANVAS_PRESETS) {
-  const chip = document.createElement('button');
-  chip.type = 'button';
-  chip.className = 'size-chip';
-  chip.textContent = preset.label;
-  chip.dataset.w = String(preset.width);
-  chip.dataset.h = String(preset.height);
-  chip.addEventListener('click', () => resizeCanvas(preset.width, preset.height));
-  sizeChipsEl.appendChild(chip);
-}
-
+// ── Build Static Menus ───────────────────────────────────────────
 for (const preset of SKETCH_PRESETS) {
   const item = document.createElement('button');
   item.type = 'button';
@@ -310,8 +298,8 @@ function updateMeta() {
     toolHintEl.textContent = 'Custom code active · switch to Interact or Reset to shapes';
   } else if (state.vertexEditMode) {
     toolHintEl.textContent = 'Drag vertex handles to reshape · click outside or Esc when done';
-  } else if (state.polygonDraft) {
-    toolHintEl.textContent = `${state.polygonDraft.points.length} pts · click first point or Enter to close · Esc to cancel`;
+  } else if (state.penDraft) {
+    toolHintEl.textContent = `${state.penDraft.points.length} pts · click start to close · Enter to finish open · Esc to cancel`;
   } else {
     toolHintEl.textContent = TOOL_HINTS[state.tool] || '';
   }
@@ -438,10 +426,6 @@ function syncInspector() {
   bgColorEl.value = bgHex;
   bgHexEl.textContent = bgHex;
   gridStepEl.value = String(state.gridStep);
-
-  for (const chip of sizeChipsEl.children) {
-    chip.classList.toggle('active', Number(chip.dataset.w) === w && Number(chip.dataset.h) === h);
-  }
 
   const shape = state.mode === 'model' ? getSelectedShape() : null;
   inspectorCanvasSection.hidden = Boolean(shape);
@@ -851,8 +835,8 @@ function renderSelectionHandles(shape) {
   }
 }
 
-function renderPolygonDraft() {
-  const draft = state.polygonDraft;
+function renderPenDraft() {
+  const draft = state.penDraft;
   if (!draft || draft.points.length === 0) return;
 
   const pts = draft.points.slice();
@@ -925,8 +909,8 @@ function renderOverlay() {
     return;
   }
 
-  if (state.polygonDraft) {
-    renderPolygonDraft();
+  if (state.penDraft) {
+    renderPenDraft();
   }
 
   if (state.mode === 'model' && state.selectedId) {
@@ -1063,7 +1047,7 @@ function handleCodeEdited(code) {
     state.mode = 'custom';
     state.selectedId = null;
     state.vertexEditMode = false;
-    state.polygonDraft = null;
+    state.penDraft = null;
     setBadge(svgBadgeEl, 'Paused', 'custom');
     syncInspector();
   }
@@ -1151,7 +1135,7 @@ function currentStyleForTool(tool) {
       strokeWeight,
     };
   }
-  if (tool === 'pen') {
+  if (tool === 'pencil' || tool === 'pen') {
     return {
       fill: null,
       stroke: stroke || [255, 255, 255],
@@ -1236,7 +1220,7 @@ function buildDraftShape(tool, start, curr, points, style, shiftKey = false) {
       ...style,
     };
   }
-  if (tool === 'pen') {
+  if (tool === 'pencil') {
     return {
       id: nextShapeId(),
       type: 'path',
@@ -1248,20 +1232,25 @@ function buildDraftShape(tool, start, curr, points, style, shiftKey = false) {
   return null;
 }
 
-function finishPolygonDraft() {
-  const draft = state.polygonDraft;
-  state.polygonDraft = null;
-  if (!draft || draft.points.length < 3) {
+function finishPenDraft({ closed = false } = {}) {
+  const draft = state.penDraft;
+  state.penDraft = null;
+  const minPts = closed ? 3 : 2;
+  if (!draft || draft.points.length < minPts) {
     updateMeta();
     renderOverlay();
     return;
+  }
+  const style = currentStyleForTool('pen');
+  if (closed && state.style.fillEnabled) {
+    style.fill = hexToRgb(state.style.fillHex);
   }
   const shape = {
     id: nextShapeId(),
     type: 'path',
     points: draft.points,
-    closed: true,
-    ...currentStyleForTool('polygon'),
+    closed,
+    ...style,
   };
   pushHistory();
   state.model.shapes.push(shape);
@@ -1276,22 +1265,25 @@ overlayEl.addEventListener('pointerdown', (event) => {
     return;
   }
 
-  // Polygon click-to-place workflow
-  if (state.tool === 'polygon') {
+  // Pen tool click-to-place anchor points (click start point to close)
+  if (state.tool === 'pen') {
     const pt = getCanvasCoords(event, { applySnap: true });
-    if (!state.polygonDraft) {
+    if (!state.penDraft) {
       state.selectedId = null;
-      state.polygonDraft = { points: [[pt.x, pt.y]], hover: pt };
+      state.penDraft = { points: [[pt.x, pt.y]], hover: pt };
       updateMeta();
       renderOverlay();
       return;
     }
-    const first = state.polygonDraft.points[0];
-    if (state.polygonDraft.points.length >= 3 && Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14) {
-      finishPolygonDraft();
+    const first = state.penDraft.points[0];
+    if (state.penDraft.points.length >= 3 && Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14) {
+      finishPenDraft({ closed: true });
       return;
     }
-    state.polygonDraft.points.push([pt.x, pt.y]);
+    const last = state.penDraft.points[state.penDraft.points.length - 1];
+    if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 2) {
+      state.penDraft.points.push([pt.x, pt.y]);
+    }
     updateMeta();
     renderOverlay();
     return;
@@ -1333,7 +1325,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
   }
 
   overlayEl.setPointerCapture(event.pointerId);
-  const pt = getCanvasCoords(event, { applySnap: state.tool !== 'select' && state.tool !== 'pen' });
+  const pt = getCanvasCoords(event, { applySnap: state.tool !== 'select' && state.tool !== 'pencil' });
 
   if (state.tool === 'select') {
     const hit = hitTestShapes(state.model.shapes, pt.x, pt.y);
@@ -1368,7 +1360,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
   }
 
   const style = currentStyleForTool(state.tool);
-  const points = state.tool === 'pen' ? [[pt.x, pt.y]] : [];
+  const points = state.tool === 'pencil' ? [[pt.x, pt.y]] : [];
   state.selectedId = null;
   state.vertexEditMode = false;
   updateMeta();
@@ -1385,8 +1377,8 @@ overlayEl.addEventListener('pointerdown', (event) => {
 
 overlayEl.addEventListener('dblclick', (event) => {
   if (state.mode === 'custom') return;
-  if (state.tool === 'polygon' && state.polygonDraft) {
-    finishPolygonDraft();
+  if (state.tool === 'pen' && state.penDraft) {
+    finishPenDraft({ closed: false });
     return;
   }
   if (state.tool === 'select') {
@@ -1406,8 +1398,8 @@ overlayEl.addEventListener('pointermove', (event) => {
   const rawPt = getCanvasCoords(event, { applySnap: false });
   cursorCoordsEl.textContent = `x: ${rawPt.x}, y: ${rawPt.y}`;
 
-  if (state.polygonDraft) {
-    state.polygonDraft.hover = getCanvasCoords(event, { applySnap: true });
+  if (state.penDraft) {
+    state.penDraft.hover = getCanvasCoords(event, { applySnap: true });
     renderOverlay();
     return;
   }
@@ -1457,8 +1449,8 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (state.drag.kind === 'draw') {
-    const pt = getCanvasCoords(event, { applySnap: state.drag.tool !== 'pen' });
-    if (state.drag.tool === 'pen') {
+    const pt = getCanvasCoords(event, { applySnap: state.drag.tool !== 'pencil' });
+    if (state.drag.tool === 'pencil') {
       const last = state.drag.points[state.drag.points.length - 1];
       if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 2) {
         state.drag.points.push([pt.x, pt.y]);
@@ -1564,7 +1556,7 @@ document.addEventListener('click', (e) => {
 
 function setTool(tool) {
   state.tool = tool;
-  if (tool !== 'polygon') state.polygonDraft = null;
+  if (tool !== 'pen') state.penDraft = null;
   for (const btn of toolButtons) {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   }
@@ -1639,13 +1631,13 @@ function loadPreset(preset) {
     state.model = preset.buildModel();
     state.selectedId = null;
     state.vertexEditMode = false;
-    state.polygonDraft = null;
+    state.penDraft = null;
     applyModelChange({ run: true });
   } else {
     state.mode = 'custom';
     state.selectedId = null;
     state.vertexEditMode = false;
-    state.polygonDraft = null;
+    state.penDraft = null;
     jsEditor.setValue(preset.code, { silent: true });
     setBadge(svgBadgeEl, 'Paused', 'custom');
     syncInspector();
@@ -1661,7 +1653,7 @@ btnClear.addEventListener('click', () => {
   state.model = createEmptyModel(state.model.width, state.model.height);
   state.selectedId = null;
   state.vertexEditMode = false;
-  state.polygonDraft = null;
+  state.penDraft = null;
   applyModelChange({ run: true });
 });
 
@@ -2006,9 +1998,9 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
-  if (event.key === 'Enter' && state.tool === 'polygon' && state.polygonDraft) {
+  if (event.key === 'Enter' && state.tool === 'pen' && state.penDraft) {
     event.preventDefault();
-    finishPolygonDraft();
+    finishPenDraft({ closed: event.shiftKey });
     return;
   }
 
@@ -2032,6 +2024,9 @@ window.addEventListener('keydown', (event) => {
     case 'v':
       setTool('select');
       break;
+    case 'b':
+      setTool('pencil');
+      break;
     case 'p':
       setTool('pen');
       break;
@@ -2047,9 +2042,6 @@ window.addEventListener('keydown', (event) => {
     case 'l':
       setTool('line');
       break;
-    case 'g':
-      setTool('polygon');
-      break;
     case 'i':
       setTool('interact');
       break;
@@ -2060,8 +2052,8 @@ window.addEventListener('keydown', (event) => {
       if (state.selectedId) reorderShape(state.selectedId, 1);
       break;
     case 'escape':
-      if (state.polygonDraft) {
-        state.polygonDraft = null;
+      if (state.penDraft) {
+        state.penDraft = null;
         updateMeta();
         renderOverlay();
       } else if (state.drag) {

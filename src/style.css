@@ -703,34 +703,6 @@ input[type='range']::-moz-range-thumb {
   padding: 0;
 }
 
-.size-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.size-chip {
-  height: 22px;
-  padding: 0 6px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg);
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.size-chip:hover {
-  border-color: var(--color-border-strong);
-  color: var(--color-text);
-}
-
-.size-chip.active {
-  background: var(--color-invert-bg);
-  border-color: var(--color-invert-bg);
-  color: var(--color-invert-text);
-}
-
 .inspector-row {
   display: flex;
   align-items: center;
