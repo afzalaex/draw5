@@ -661,6 +661,26 @@ input[type='range']::-moz-range-thumb {
   font-weight: 600;
 }
 
+.mini-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mini-toggle-group .mini-select {
+  border-left: none;
+  padding: 0 5px 0 6px;
+}
+
+.mini-toggle-group .mini-select:hover,
+.mini-toggle-group .mini-select:focus-visible {
+  border-color: var(--color-text);
+}
+
+.mini-toggle-group .mini-toggle[aria-pressed='true'] + .mini-select {
+  border-color: var(--color-invert-bg);
+}
+
 .mono-val {
   font-family: var(--font-mono);
   font-size: 11px;

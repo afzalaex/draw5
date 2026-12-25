@@ -169,9 +169,17 @@
                 <span id="stroke-weight-val" class="mono-val">3</span>
               </label>
 
-              <button type="button" id="btn-grid" class="mini-toggle" aria-pressed="false" title="Show grid overlay">
-                Grid
-              </button>
+              <div class="mini-toggle-group">
+                <button type="button" id="btn-grid" class="mini-toggle" aria-pressed="false" title="Show grid overlay">
+                  Grid
+                </button>
+                <select id="grid-step" class="mini-select" aria-label="Grid step size" title="Grid step size">
+                  <option value="10">10 px</option>
+                  <option value="20" selected>20 px</option>
+                  <option value="40">40 px</option>
+                  <option value="50">50 px</option>
+                </select>
+              </div>
               <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap drawing &amp; moves to grid">
                 Snap
               </button>
@@ -235,16 +243,6 @@
                       <input type="color" id="bg-color" value="#000000" aria-label="Background color picker" />
                       <span id="bg-hex" class="mono-val">#000000</span>
                     </div>
-                  </div>
-
-                  <div class="inspector-row">
-                    <span class="field-label">Grid step</span>
-                    <select id="grid-step" class="mini-select" aria-label="Grid step size">
-                      <option value="10">10 px</option>
-                      <option value="20" selected>20 px</option>
-                      <option value="40">40 px</option>
-                      <option value="50">50 px</option>
-                    </select>
                   </div>
 
                   <div class="guides-block">
