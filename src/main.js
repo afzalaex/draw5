@@ -26,42 +26,110 @@ import { modelToSVG, svgToModel } from './svg.js';
 import { createSketchRunner } from './runner.js';
 import { createCodeEditor } from './editor.js';
 
-const STORAGE_KEY = 'draw5:v1';
+const STORAGE_KEY = 'draw5:v2';
 const THEME_KEY = 'draw5:theme';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_HISTORY = 50;
 
-const DEFAULT_GENERATIVE_CODE = `function setup() {
-  createCanvas(800, 600);
-  noLoop();
+const DEFAULT_GENERATIVE_CODE = `const SIZE = 1000;
+const ART = 500;
+const OFFSET = 250;
+
+const RINGS = 50;
+const SEGMENTS = 100;
+
+const MIN_COLOR = 155;
+const MAX_COLOR = 255;
+
+let palette = [];
+let viewScale = 1;
+
+function computeScale() {
+  viewScale = min(1, windowWidth / SIZE, windowHeight / SIZE);
 }
 
-function draw() {
-  background(8);
-  const cols = 22;
-  const rows = 16;
-  const cellW = width / cols;
-  const cellH = height / rows;
+function setup() {
+  computeScale();
+  createCanvas(SIZE * viewScale, SIZE * viewScale);
+  pixelDensity(1);
+  noLoop();
+  noStroke();
+  generateArt();
+}
 
-  noiseSeed(42);
-  strokeCap(SQUARE);
+function windowResized() {
+  computeScale();
+  resizeCanvas(SIZE * viewScale, SIZE * viewScale);
+  generateArt();
+}
 
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      const cx = (x + 0.5) * cellW;
-      const cy = (y + 0.5) * cellH;
-      const n = noise(x * 0.14, y * 0.14);
-      const angle = n * TWO_PI * 1.5;
-      const len = map(n, 0, 1, 6, cellW * 0.72);
+function pickColor() {
+  return color(
+    random(MIN_COLOR, MAX_COLOR),
+    random(MIN_COLOR, MAX_COLOR),
+    random(MIN_COLOR, MAX_COLOR)
+  );
+}
 
-      stroke(n > 0.58 ? color(224, 71, 91) : color(235));
-      strokeWeight(map(n, 0, 1, 1, 3.5));
+function generateArt() {
+  background(0);
+  randomSeed(floor(random(1000000)));
 
-      const dx = cos(angle) * len * 0.5;
-      const dy = sin(angle) * len * 0.5;
-      line(cx - dx, cy - dy, cx + dx, cy + dy);
+  palette = [];
+  for (let i = 0; i < 32; i++) {
+    palette.push(pickColor());
+  }
+
+  const twist = random(0.08, 0.22);
+  const baseRotation = random(TWO_PI);
+  const radialJitter = random(0.015, 0.04);
+
+  push();
+  scale(viewScale);
+  translate(OFFSET + ART / 2, OFFSET + ART / 2);
+
+  const maxRadius = ART / 2 - 8;
+  const minRadius = 12;
+
+  for (let ring = 0; ring < RINGS; ring++) {
+    const t = ring / (RINGS - 1);
+    const rOuter = lerp(minRadius, maxRadius, t);
+    const rInner = rOuter - ((maxRadius - minRadius) / RINGS) * 1.15;
+
+    const rotation = baseRotation + ring * twist;
+    const segmentAngle = TWO_PI / SEGMENTS;
+
+    for (let seg = 0; seg < SEGMENTS; seg++) {
+      const a1 = rotation + seg * segmentAngle;
+      const a2 =
+        a1 + segmentAngle * (0.92 + random(-radialJitter, radialJitter));
+
+      const colorIndex = (seg + ring * 3 + floor(ring / 4)) % palette.length;
+      fill(palette[colorIndex]);
+
+      beginShape();
+      vertex(cos(a1) * rOuter, sin(a1) * rOuter);
+      vertex(cos(a2) * rOuter, sin(a2) * rOuter);
+      vertex(cos(a2) * rInner, sin(a2) * rInner);
+      vertex(cos(a1) * rInner, sin(a1) * rInner);
+      endShape(CLOSE);
     }
   }
+
+  fill(palette[0]);
+  circle(0, 0, minRadius * 1.6);
+
+  pop();
+}
+
+function mousePressed() {
+  if (mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height) {
+    generateArt();
+  }
+}
+
+function keyPressed() {
+  if (key === " ") generateArt();
 }
 `;
 
@@ -405,7 +473,7 @@ function pruneSelection() {
 function updateMeta() {
   if (state.mode === 'custom') {
     canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · p5.js`;
-    toolHintEl.textContent = 'Generative sketch · pointer interacts with live canvas';
+    toolHintEl.textContent = 'Generative sketch · click canvas or Space to regenerate';
     btnDuplicate.disabled = true;
     btnDelete.disabled = true;
     return;

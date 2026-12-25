@@ -209,11 +209,11 @@
                   <div class="field-grid-2">
                     <label class="num-field">
                       <span>W</span>
-                      <input type="number" id="canvas-w" min="50" max="4000" step="10" value="800" />
+                      <input type="number" id="canvas-w" min="50" max="4000" step="10" value="1000" />
                     </label>
                     <label class="num-field">
                       <span>H</span>
-                      <input type="number" id="canvas-h" min="50" max="4000" step="10" value="600" />
+                      <input type="number" id="canvas-h" min="50" max="4000" step="10" value="1000" />
                     </label>
                   </div>
 
@@ -320,7 +320,7 @@
                 <div class="inspector-section inspector-layers">
                   <div class="inspector-head">
                     <span>Layers</span>
-                    <span id="layer-count" class="mono-val">5</span>
+                    <span id="layer-count" class="mono-val">12</span>
                   </div>
                   <div id="layers-list" class="layers-list" role="listbox" aria-label="Shape layers"></div>
                 </div>
@@ -333,7 +333,7 @@
                 <svg
                   id="draw-overlay"
                   class="draw-overlay"
-                  viewBox="0 0 800 600"
+                  viewBox="0 0 1000 1000"
                   preserveAspectRatio="xMidYMid meet"
                   aria-label="Drawing surface"
                 ></svg>
@@ -342,7 +342,7 @@
           </div>
 
           <footer class="pane-footer">
-            <span id="canvas-meta" class="mono-val">800 × 600 · 5 shapes</span>
+            <span id="canvas-meta" class="mono-val">1000 × 1000 · 12 shapes</span>
             <span id="tool-hint" class="hint-text">Drag outward from center to draw a circle</span>
             <span id="cursor-coords" class="mono-val">x: —, y: —</span>
           </footer>

@@ -114,7 +114,7 @@ export function cloneModel(model) {
   };
 }
 
-export function createEmptyModel(width = 800, height = 600) {
+export function createEmptyModel(width = 1000, height = 1000) {
   return {
     width,
     height,
@@ -124,67 +124,42 @@ export function createEmptyModel(width = 800, height = 600) {
 }
 
 export function createStarterModel() {
+  // Static 4×4 subdivided grid snapshot (SIZE=1000, ART=500, OFFSET=250, CELL=125)
+  // Colors sampled from rgb(155..255) on pure black background.
+  const rects = [
+    // Row 0: [2, 1, 1]
+    [250, 250, 250, 125, [242, 184, 194]],
+    [500, 250, 125, 125, [178, 224, 240]],
+    [625, 250, 125, 125, [246, 232, 168]],
+    // Row 1: [1, 2, 1]
+    [250, 375, 125, 125, [188, 236, 204]],
+    [375, 375, 250, 125, [232, 230, 248]],
+    [625, 375, 125, 125, [248, 192, 164]],
+    // Row 2: [1, 1, 2]
+    [250, 500, 125, 125, [220, 196, 244]],
+    [375, 500, 125, 125, [250, 214, 174]],
+    [500, 500, 250, 125, [168, 218, 212]],
+    // Row 3: [2, 1, 1]
+    [250, 625, 250, 125, [196, 212, 248]],
+    [500, 625, 125, 125, [244, 176, 200]],
+    [625, 625, 125, 125, [226, 240, 184]],
+  ];
+
   return {
-    width: 800,
-    height: 600,
+    width: 1000,
+    height: 1000,
     background: [0, 0, 0],
-    shapes: [
-      {
-        id: nextShapeId(),
-        type: 'circle',
-        x: 270,
-        y: 285,
-        d: 210,
-        fill: null,
-        stroke: [255, 255, 255],
-        strokeWeight: 3,
-      },
-      {
-        id: nextShapeId(),
-        type: 'circle',
-        x: 270,
-        y: 285,
-        d: 96,
-        fill: [224, 71, 91],
-        stroke: null,
-        strokeWeight: 2,
-      },
-      {
-        id: nextShapeId(),
-        type: 'rect',
-        x: 375,
-        y: 180,
-        w: 190,
-        h: 190,
-        fill: [255, 255, 255],
-        stroke: null,
-        strokeWeight: 2,
-      },
-      {
-        id: nextShapeId(),
-        type: 'path',
-        points: [
-          [400, 395],
-          [500, 215],
-          [600, 395],
-        ],
-        closed: true,
-        fill: [0, 0, 0],
-        stroke: [255, 255, 255],
-        strokeWeight: 3,
-      },
-      {
-        id: nextShapeId(),
-        type: 'line',
-        x1: 145,
-        y1: 455,
-        x2: 655,
-        y2: 455,
-        fill: null,
-        stroke: [255, 255, 255],
-        strokeWeight: 3,
-      },
-    ],
+    shapes: rects.map(([x, y, w, h, fill]) => ({
+      id: nextShapeId(),
+      type: 'rect',
+      x,
+      y,
+      w,
+      h,
+      fill,
+      stroke: null,
+      strokeWeight: 1,
+    })),
   };
 }
 

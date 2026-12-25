@@ -1138,8 +1138,8 @@ input[type='range']::-moz-range-thumb {
 .sketch-frame {
   position: relative;
   width: 100%;
-  max-width: 800px;
-  aspect-ratio: 800 / 600;
+  max-width: 1000px;
+  aspect-ratio: 1 / 1;
   background: #000000;
   overflow: hidden;
   border: 1px solid var(--color-frame-border);
