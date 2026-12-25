@@ -1028,17 +1028,126 @@ function findUserGuideAt(clientX, clientY, tolerancePx = 10) {
   return best;
 }
 
+function createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale) {
+  const thickness = roundNum(4 / scale, 1);
+  if (isVert) {
+    grp.appendChild(
+      createSvgEl('rect', {
+        x: pos - tickLen / 2,
+        y: 0,
+        width: tickLen,
+        height: thickness,
+        fill: strokeColor,
+        'pointer-events': 'none',
+        'data-guide-tick': 'start',
+      })
+    );
+    grp.appendChild(
+      createSvgEl('rect', {
+        x: pos - tickLen / 2,
+        y: h - thickness,
+        width: tickLen,
+        height: thickness,
+        fill: strokeColor,
+        'pointer-events': 'none',
+        'data-guide-tick': 'end',
+      })
+    );
+  } else {
+    grp.appendChild(
+      createSvgEl('rect', {
+        x: 0,
+        y: pos - tickLen / 2,
+        width: thickness,
+        height: tickLen,
+        fill: strokeColor,
+        'pointer-events': 'none',
+        'data-guide-tick': 'start',
+      })
+    );
+    grp.appendChild(
+      createSvgEl('rect', {
+        x: w - thickness,
+        y: pos - tickLen / 2,
+        width: thickness,
+        height: tickLen,
+        fill: strokeColor,
+        'pointer-events': 'none',
+        'data-guide-tick': 'end',
+      })
+    );
+  }
+}
+
+function updateGuideVisualInPlace(guide) {
+  const grp = overlayEl.querySelector(`g[data-guide-group="${guide.id}"]`);
+  if (!grp) {
+    renderOverlay();
+    return;
+  }
+  const { width: w, height: h } = getDisplaySize();
+  const scale = getOverlayStrokeScale();
+  const tickLen = roundNum(6 / scale, 1);
+  const thickness = roundNum(4 / scale, 1);
+  const pos = Number(guide.pos);
+  const isVert = guide.axis === 'x';
+  const limit = isVert ? w : h;
+  const willRemove = pos <= 0 || pos >= limit;
+  const strokeColor = willRemove ? '#e0475b' : '#7cc4ff';
+  const strokeW = roundNum(1.8 / scale, 2);
+
+  const line = grp.querySelector(`line[data-guide-id="${guide.id}"]`);
+  if (line) {
+    line.setAttribute('x1', String(isVert ? pos : 0));
+    line.setAttribute('y1', String(isVert ? 0 : pos));
+    line.setAttribute('x2', String(isVert ? pos : w));
+    line.setAttribute('y2', String(isVert ? h : pos));
+    line.setAttribute('stroke', strokeColor);
+    line.setAttribute('stroke-width', String(strokeW));
+    line.removeAttribute('stroke-dasharray');
+  }
+
+  let startTick = grp.querySelector('rect[data-guide-tick="start"]');
+  let endTick = grp.querySelector('rect[data-guide-tick="end"]');
+  if (!startTick || !endTick) {
+    createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
+    startTick = grp.querySelector('rect[data-guide-tick="start"]');
+    endTick = grp.querySelector('rect[data-guide-tick="end"]');
+  }
+  if (startTick && endTick) {
+    if (isVert) {
+      startTick.setAttribute('x', String(pos - tickLen / 2));
+      startTick.setAttribute('y', '0');
+      startTick.setAttribute('width', String(tickLen));
+      startTick.setAttribute('height', String(thickness));
+      endTick.setAttribute('x', String(pos - tickLen / 2));
+      endTick.setAttribute('y', String(h - thickness));
+      endTick.setAttribute('width', String(tickLen));
+      endTick.setAttribute('height', String(thickness));
+    } else {
+      startTick.setAttribute('x', '0');
+      startTick.setAttribute('y', String(pos - tickLen / 2));
+      startTick.setAttribute('width', String(thickness));
+      startTick.setAttribute('height', String(tickLen));
+      endTick.setAttribute('x', String(w - thickness));
+      endTick.setAttribute('y', String(pos - tickLen / 2));
+      endTick.setAttribute('width', String(thickness));
+      endTick.setAttribute('height', String(tickLen));
+    }
+    startTick.setAttribute('fill', strokeColor);
+    endTick.setAttribute('fill', strokeColor);
+  }
+}
+
 function renderUserGuides() {
   if (!state.showGuides || state.userGuides.length === 0) return;
   const { width: w, height: h } = getDisplaySize();
   const scale = getOverlayStrokeScale();
-  const hitHalf = roundNum(10 / scale, 1);
   const dash = `${roundNum(6 / scale, 1)} ${roundNum(4 / scale, 1)}`;
   const tickLen = roundNum(6 / scale, 1);
-  const interactive = state.tool !== 'interact';
   const activeGuideId = state.drag?.kind === 'guide' ? state.drag.guideId : null;
 
-  const grp = createSvgEl('g');
+  const root = createSvgEl('g', { 'pointer-events': 'none' });
   for (const guide of state.userGuides) {
     const pos = Number(guide.pos);
     if (!Number.isFinite(pos)) continue;
@@ -1050,19 +1159,20 @@ function renderUserGuides() {
     const strokeColor = willRemove ? '#e0475b' : isActive || isHovered ? '#7cc4ff' : '#4da6ff';
     const strokeW = roundNum((isActive || isHovered ? 1.8 : 1.25) / scale, 2);
 
-    const x1 = isVert ? pos : 0;
-    const y1 = isVert ? 0 : pos;
-    const x2 = isVert ? pos : w;
-    const y2 = isVert ? h : pos;
+    const grp = createSvgEl('g', {
+      'data-guide-group': guide.id,
+      'pointer-events': 'none',
+    });
 
     const lineAttrs = {
-      x1,
-      y1,
-      x2,
-      y2,
+      x1: isVert ? pos : 0,
+      y1: isVert ? 0 : pos,
+      x2: isVert ? pos : w,
+      y2: isVert ? h : pos,
       stroke: strokeColor,
       'stroke-width': strokeW,
       'pointer-events': 'none',
+      'data-guide-id': guide.id,
     };
     if (!isActive && !isHovered) {
       lineAttrs['stroke-dasharray'] = dash;
@@ -1070,74 +1180,11 @@ function renderUserGuides() {
     grp.appendChild(createSvgEl('line', lineAttrs));
 
     if (isActive || isHovered) {
-      // Subtle edge handles showing which axis the guide slides along
-      if (isVert) {
-        grp.appendChild(
-          createSvgEl('rect', {
-            x: pos - tickLen / 2,
-            y: 0,
-            width: tickLen,
-            height: roundNum(4 / scale, 1),
-            fill: strokeColor,
-            'pointer-events': 'none',
-          })
-        );
-        grp.appendChild(
-          createSvgEl('rect', {
-            x: pos - tickLen / 2,
-            y: h - roundNum(4 / scale, 1),
-            width: tickLen,
-            height: roundNum(4 / scale, 1),
-            fill: strokeColor,
-            'pointer-events': 'none',
-          })
-        );
-      } else {
-        grp.appendChild(
-          createSvgEl('rect', {
-            x: 0,
-            y: pos - tickLen / 2,
-            width: roundNum(4 / scale, 1),
-            height: tickLen,
-            fill: strokeColor,
-            'pointer-events': 'none',
-          })
-        );
-        grp.appendChild(
-          createSvgEl('rect', {
-            x: w - roundNum(4 / scale, 1),
-            y: pos - tickLen / 2,
-            width: roundNum(4 / scale, 1),
-            height: tickLen,
-            fill: strokeColor,
-            'pointer-events': 'none',
-          })
-        );
-      }
+      createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
     }
-
-    if (interactive) {
-      const rx = isVert ? Math.max(0, pos - hitHalf) : 0;
-      const ry = isVert ? 0 : Math.max(0, pos - hitHalf);
-      const rw = isVert ? Math.min(w, pos + hitHalf) - rx : w;
-      const rh = isVert ? h : Math.min(h, pos + hitHalf) - ry;
-      if (rw > 0 && rh > 0) {
-        grp.appendChild(
-          createSvgEl('rect', {
-            x: rx,
-            y: ry,
-            width: rw,
-            height: rh,
-            fill: 'rgba(77, 166, 255, 0.001)',
-            'pointer-events': 'all',
-            'data-guide-id': guide.id,
-            style: `cursor: ${isVert ? 'ew-resize' : 'ns-resize'}`,
-          })
-        );
-      }
-    }
+    root.appendChild(grp);
   }
-  overlayEl.appendChild(grp);
+  overlayEl.appendChild(root);
 }
 
 function renderSmartGuides() {
@@ -2024,7 +2071,7 @@ function onGuideWindowMove(event) {
     guide.axis === 'x' ? `guide x: ${pos}${removeHint}` : `guide y: ${pos}${removeHint}`;
   const inputEl = guidesListEl.querySelector(`input[data-guide-input="${guide.id}"]`);
   if (inputEl) inputEl.value = String(pos);
-  renderOverlay();
+  updateGuideVisualInPlace(guide);
 }
 
 function onGuideWindowUp(event) {

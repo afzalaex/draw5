@@ -1208,6 +1208,8 @@ input[type='range']::-moz-range-thumb {
   overflow: hidden;
   border: 1px solid var(--color-frame-border);
   box-shadow: var(--color-frame-shadow);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .runner-host {
