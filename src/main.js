@@ -175,6 +175,11 @@ const strokeWeightEl = document.getElementById('stroke-weight');
 const strokeWeightValEl = document.getElementById('stroke-weight-val');
 const btnGrid = document.getElementById('btn-grid');
 const btnSnap = document.getElementById('btn-snap');
+const btnGuides = document.getElementById('btn-guides');
+const btnAddVGuide = document.getElementById('btn-add-v-guide');
+const btnAddHGuide = document.getElementById('btn-add-h-guide');
+const btnClearGuides = document.getElementById('btn-clear-guides');
+const guidesListEl = document.getElementById('guides-list');
 
 const btnUndo = document.getElementById('btn-undo');
 const btnRedo = document.getElementById('btn-redo');
@@ -254,6 +259,8 @@ function loadInitialState() {
         return {
           model: parsed.model,
           overlayShapes: Array.isArray(parsed.overlayShapes) ? parsed.overlayShapes : [],
+          userGuides: Array.isArray(parsed.userGuides) ? parsed.userGuides : [],
+          showGuides: parsed.showGuides !== false,
           generativeCode:
             typeof parsed.generativeCode === 'string' && parsed.generativeCode.trim()
               ? parsed.generativeCode
@@ -269,6 +276,8 @@ function loadInitialState() {
   return {
     model: starter,
     overlayShapes: [],
+    userGuides: [],
+    showGuides: true,
     generativeCode: DEFAULT_GENERATIVE_CODE,
     code: modelToP5(starter),
     mode: 'model',
@@ -300,6 +309,9 @@ const state = {
   svgOpen: false,
   showGrid: false,
   snapToGrid: false,
+  showGuides: initial.showGuides,
+  userGuides: initial.userGuides,
+  smartGuides: [],
   gridStep: 20,
   hasError: false,
   consoleEntries: [],
@@ -312,7 +324,7 @@ const state = {
   },
   undoStack: [],
   redoStack: [],
-  drag: null, // draw | move | resize | vertex
+  drag: null, // draw | move | resize | vertex | marquee | guide
   penDraft: null, // { points: [[x, y], ...], hover: {x, y} | null }
   guides: { x: null, y: null },
   pendingShapePreview: null,
@@ -332,6 +344,8 @@ function persistState() {
       JSON.stringify({
         model: state.model,
         overlayShapes: state.overlayShapes,
+        userGuides: state.userGuides,
+        showGuides: state.showGuides,
         generativeCode: state.generativeCode,
         code: jsEditor.getValue(),
         mode: state.mode,
@@ -621,6 +635,7 @@ function syncInspector() {
   bgColorEl.value = bgHex;
   bgHexEl.textContent = bgHex;
   gridStepEl.value = String(state.gridStep);
+  renderGuidesList();
 
   const selected = getSelectedShapes();
   const shape = selected.length === 1 ? selected[0] : null;
@@ -725,6 +740,48 @@ function syncInspector() {
   }
 
   renderLayersList();
+}
+
+function renderGuidesList() {
+  guidesListEl.innerHTML = '';
+  btnClearGuides.hidden = state.userGuides.length === 0;
+  for (const g of state.userGuides) {
+    const row = document.createElement('div');
+    row.className = 'guide-row';
+
+    const axis = document.createElement('span');
+    axis.className = 'guide-axis';
+    axis.textContent = g.axis === 'x' ? 'V' : 'H';
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = '1';
+    input.value = String(roundNum(g.pos, 0));
+    input.setAttribute('aria-label', `${g.axis === 'x' ? 'Vertical' : 'Horizontal'} guide position`);
+    input.addEventListener('change', () => {
+      const val = Number(input.value);
+      if (Number.isFinite(val)) {
+        g.pos = roundNum(val, 0);
+        persistState();
+        renderOverlay();
+      }
+    });
+
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'guide-rm-btn';
+    rm.title = 'Remove guide';
+    rm.textContent = '×';
+    rm.addEventListener('click', () => {
+      state.userGuides = state.userGuides.filter((item) => item.id !== g.id);
+      persistState();
+      renderGuidesList();
+      renderOverlay();
+    });
+
+    row.append(axis, input, rm);
+    guidesListEl.appendChild(row);
+  }
 }
 
 function renderLayersList() {
@@ -903,37 +960,237 @@ function renderGridOverlay() {
   overlayEl.appendChild(g);
 }
 
+function getOverlayStrokeScale() {
+  const rect = overlayEl.getBoundingClientRect();
+  const { width: w } = getDisplaySize();
+  return Math.max(0.2, rect.width / w);
+}
+
+function renderUserGuides() {
+  if (!state.showGuides || state.userGuides.length === 0) return;
+  const { width: w, height: h } = getDisplaySize();
+  const scale = getOverlayStrokeScale();
+  const strokeW = roundNum(1 / scale, 2);
+  const hitW = roundNum(10 / scale, 1);
+  const dash = `${roundNum(6 / scale, 1)} ${roundNum(4 / scale, 1)}`;
+  const interactive = state.tool === 'select';
+
+  const grp = createSvgEl('g');
+  for (const guide of state.userGuides) {
+    const isVert = guide.axis === 'x';
+    const x1 = isVert ? guide.pos : 0;
+    const y1 = isVert ? 0 : guide.pos;
+    const x2 = isVert ? guide.pos : w;
+    const y2 = isVert ? h : guide.pos;
+
+    grp.appendChild(
+      createSvgEl('line', {
+        x1,
+        y1,
+        x2,
+        y2,
+        stroke: '#4da6ff',
+        'stroke-width': strokeW,
+        'stroke-dasharray': dash,
+        'pointer-events': 'none',
+      })
+    );
+
+    if (interactive) {
+      grp.appendChild(
+        createSvgEl('line', {
+          x1,
+          y1,
+          x2,
+          y2,
+          stroke: 'transparent',
+          'stroke-width': hitW,
+          'data-guide-id': guide.id,
+          style: `cursor: ${isVert ? 'ew-resize' : 'ns-resize'}`,
+        })
+      );
+    }
+  }
+  overlayEl.appendChild(grp);
+}
+
 function renderSmartGuides() {
-  const w = Number(state.model.width) || 800;
-  const h = Number(state.model.height) || 600;
-  if (state.guides.x !== null) {
+  if (!state.showGuides || state.smartGuides.length === 0) return;
+  const scale = getOverlayStrokeScale();
+  const strokeW = roundNum(1.15 / scale, 2);
+  const dash = `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`;
+  const dotR = roundNum(2.5 / scale, 2);
+
+  for (const g of state.smartGuides) {
+    const color = g.kind === 'guide' ? '#4da6ff' : '#e0475b';
+    const isVert = g.axis === 'x';
     overlayEl.appendChild(
       createSvgEl('line', {
-        x1: state.guides.x,
-        y1: 0,
-        x2: state.guides.x,
-        y2: h,
-        stroke: '#e0475b',
-        'stroke-width': 1,
-        'stroke-dasharray': '4 3',
+        x1: isVert ? g.pos : g.start,
+        y1: isVert ? g.start : g.pos,
+        x2: isVert ? g.pos : g.end,
+        y2: isVert ? g.end : g.pos,
+        stroke: color,
+        'stroke-width': strokeW,
+        'stroke-dasharray': dash,
         'pointer-events': 'none',
       })
     );
+    if (g.kind === 'shape') {
+      overlayEl.appendChild(
+        createSvgEl('circle', {
+          cx: isVert ? g.pos : g.start,
+          cy: isVert ? g.start : g.pos,
+          r: dotR,
+          fill: color,
+          'pointer-events': 'none',
+        })
+      );
+      overlayEl.appendChild(
+        createSvgEl('circle', {
+          cx: isVert ? g.pos : g.end,
+          cy: isVert ? g.end : g.pos,
+          r: dotR,
+          fill: color,
+          'pointer-events': 'none',
+        })
+      );
+    }
   }
-  if (state.guides.y !== null) {
-    overlayEl.appendChild(
-      createSvgEl('line', {
-        x1: 0,
-        y1: state.guides.y,
-        x2: w,
-        y2: state.guides.y,
-        stroke: '#e0475b',
-        'stroke-width': 1,
-        'stroke-dasharray': '4 3',
-        'pointer-events': 'none',
-      })
-    );
+}
+
+function computeSmartSnap(movingBounds, excludeIds) {
+  const { width: w, height: h } = getDisplaySize();
+  const tol = Math.max(6, Math.round(w / 120));
+  const exclude = new Set(excludeIds);
+
+  const xTargets = [
+    { pos: 0, start: 0, end: h, kind: 'canvas' },
+    { pos: w / 2, start: 0, end: h, kind: 'canvas' },
+    { pos: w, start: 0, end: h, kind: 'canvas' },
+  ];
+  const yTargets = [
+    { pos: 0, start: 0, end: w, kind: 'canvas' },
+    { pos: h / 2, start: 0, end: w, kind: 'canvas' },
+    { pos: h, start: 0, end: w, kind: 'canvas' },
+  ];
+
+  for (const ug of state.userGuides) {
+    if (ug.axis === 'x') xTargets.push({ pos: ug.pos, start: 0, end: h, kind: 'guide' });
+    else yTargets.push({ pos: ug.pos, start: 0, end: w, kind: 'guide' });
   }
+
+  for (const s of getActiveShapes()) {
+    if (exclude.has(s.id)) continue;
+    const b = getShapeBounds(s);
+    const xEdges = [b.x, b.x + b.w / 2, b.x + b.w];
+    const yEdges = [b.y, b.y + b.h / 2, b.y + b.h];
+    for (const pos of xEdges) {
+      xTargets.push({
+        pos,
+        start: Math.min(b.y, movingBounds.y),
+        end: Math.max(b.y + b.h, movingBounds.y + movingBounds.h),
+        kind: 'shape',
+      });
+    }
+    for (const pos of yEdges) {
+      yTargets.push({
+        pos,
+        start: Math.min(b.x, movingBounds.x),
+        end: Math.max(b.x + b.w, movingBounds.x + movingBounds.w),
+        kind: 'shape',
+      });
+    }
+  }
+
+  const mX = [movingBounds.x, movingBounds.x + movingBounds.w / 2, movingBounds.x + movingBounds.w];
+  const mY = [movingBounds.y, movingBounds.y + movingBounds.h / 2, movingBounds.y + movingBounds.h];
+
+  let bestX = null;
+  for (const edge of mX) {
+    for (const t of xTargets) {
+      const diff = t.pos - edge;
+      const ad = Math.abs(diff);
+      if (ad <= tol && (!bestX || ad < bestX.dist)) {
+        bestX = { diff, dist: ad, guide: { axis: 'x', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
+      }
+    }
+  }
+
+  let bestY = null;
+  for (const edge of mY) {
+    for (const t of yTargets) {
+      const diff = t.pos - edge;
+      const ad = Math.abs(diff);
+      if (ad <= tol && (!bestY || ad < bestY.dist)) {
+        bestY = { diff, dist: ad, guide: { axis: 'y', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
+      }
+    }
+  }
+
+  const guides = [];
+  if (bestX) guides.push(bestX.guide);
+  if (bestY) guides.push(bestY.guide);
+
+  return {
+    dx: bestX ? bestX.diff : 0,
+    dy: bestY ? bestY.diff : 0,
+    guides,
+  };
+}
+
+function snapPointToGuides(pt, excludeIds) {
+  const { width: w, height: h } = getDisplaySize();
+  const tol = Math.max(6, Math.round(w / 120));
+  const exclude = new Set(excludeIds);
+
+  const xLines = [
+    { pos: 0, start: 0, end: h, kind: 'canvas' },
+    { pos: w / 2, start: 0, end: h, kind: 'canvas' },
+    { pos: w, start: 0, end: h, kind: 'canvas' },
+  ];
+  const yLines = [
+    { pos: 0, start: 0, end: w, kind: 'canvas' },
+    { pos: h / 2, start: 0, end: w, kind: 'canvas' },
+    { pos: h, start: 0, end: w, kind: 'canvas' },
+  ];
+
+  for (const ug of state.userGuides) {
+    if (ug.axis === 'x') xLines.push({ pos: ug.pos, start: 0, end: h, kind: 'guide' });
+    else yLines.push({ pos: ug.pos, start: 0, end: w, kind: 'guide' });
+  }
+
+  for (const s of getActiveShapes()) {
+    if (exclude.has(s.id)) continue;
+    const b = getShapeBounds(s);
+    for (const pos of [b.x, b.x + b.w / 2, b.x + b.w]) {
+      xLines.push({ pos, start: Math.min(b.y, pt.y), end: Math.max(b.y + b.h, pt.y), kind: 'shape' });
+    }
+    for (const pos of [b.y, b.y + b.h / 2, b.y + b.h]) {
+      yLines.push({ pos, start: Math.min(b.x, pt.x), end: Math.max(b.x + b.w, pt.x), kind: 'shape' });
+    }
+  }
+
+  let bx = null;
+  for (const t of xLines) {
+    const ad = Math.abs(t.pos - pt.x);
+    if (ad <= tol && (!bx || ad < bx.dist)) bx = { dist: ad, t };
+  }
+  let by = null;
+  for (const t of yLines) {
+    const ad = Math.abs(t.pos - pt.y);
+    if (ad <= tol && (!by || ad < by.dist)) by = { dist: ad, t };
+  }
+
+  const guides = [];
+  if (bx) guides.push({ axis: 'x', ...bx.t });
+  if (by) guides.push({ axis: 'y', ...by.t });
+
+  return {
+    x: bx ? bx.t.pos : pt.x,
+    y: by ? by.t.pos : pt.y,
+    guides,
+  };
 }
 
 function getHandleSize() {
@@ -1160,6 +1417,7 @@ function renderOverlay() {
   overlayEl.innerHTML = '';
   if (state.mode === 'custom') return;
   renderGridOverlay();
+  renderUserGuides();
 
   if (state.pendingShapePreview) {
     const ghost = renderShapeToOverlay(state.pendingShapePreview);
@@ -1632,6 +1890,22 @@ overlayEl.addEventListener('pointerdown', (event) => {
     return;
   }
 
+  // User guide hit check (drag custom guide lines in Select mode)
+  const guideAttr = event.target?.getAttribute?.('data-guide-id');
+  if (guideAttr && state.tool === 'select') {
+    const guide = state.userGuides.find((g) => g.id === guideAttr);
+    if (guide) {
+      overlayEl.setPointerCapture(event.pointerId);
+      state.drag = {
+        kind: 'guide',
+        pointerId: event.pointerId,
+        guideId: guide.id,
+        axis: guide.axis,
+      };
+      return;
+    }
+  }
+
   // Direct handle hit check (vertex or resize handle)
   const vertexAttr = event.target?.getAttribute?.('data-vertex-index');
   if (vertexAttr !== null && vertexAttr !== undefined) {
@@ -1738,6 +2012,14 @@ overlayEl.addEventListener('dblclick', (event) => {
     return;
   }
   if (state.tool === 'select') {
+    const guideAttr = event.target?.getAttribute?.('data-guide-id');
+    if (guideAttr) {
+      state.userGuides = state.userGuides.filter((g) => g.id !== guideAttr);
+      persistState();
+      renderGuidesList();
+      renderOverlay();
+      return;
+    }
     const pt = getCanvasCoords(event);
     const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (hit && hit.type === 'path') {
@@ -1770,6 +2052,18 @@ overlayEl.addEventListener('pointermove', (event) => {
 
   if (state.drag.pointerId !== event.pointerId) return;
 
+  if (state.drag.kind === 'guide') {
+    const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
+    if (guide) {
+      const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !event.altKey });
+      guide.pos = guide.axis === 'x' ? pt.x : pt.y;
+      cursorCoordsEl.textContent = guide.axis === 'x' ? `guide x: ${guide.pos}` : `guide y: ${guide.pos}`;
+      renderGuidesList();
+      renderOverlay();
+    }
+    return;
+  }
+
   if (state.drag.kind === 'vertex') {
     const pt = getCanvasCoords(event, { applySnap: true });
     const pts = state.drag.origShape.points.map((p, idx) => (idx === state.drag.index ? [pt.x, pt.y] : [...p]));
@@ -1780,7 +2074,14 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (state.drag.kind === 'resize') {
-    const pt = getCanvasCoords(event, { applySnap: true });
+    let pt = getCanvasCoords(event, { applySnap: true });
+    if (state.showGuides && !state.snapToGrid && !event.altKey) {
+      const snapped = snapPointToGuides(pt, [state.drag.origShape.id]);
+      pt = { x: snapped.x, y: snapped.y };
+      state.smartGuides = snapped.guides;
+    } else {
+      state.smartGuides = [];
+    }
     state.drag.moved = true;
     state.drag.previewShape = resizeShapeByHandle(state.drag.origShape, state.drag.handle, pt, {
       shiftKey: event.shiftKey,
@@ -1820,28 +2121,16 @@ overlayEl.addEventListener('pointermove', (event) => {
     }
     if (Math.hypot(dx, dy) > 1) state.drag.moved = true;
     let movedShapes = state.drag.origShapes.map((s) => translateShape(s, dx, dy));
-    if (!state.snapToGrid) {
+    if (state.showGuides && !state.snapToGrid && !event.altKey) {
       const cb = getCombinedBounds(movedShapes);
-      const cw = Number(state.model.width) || 800;
-      const ch = Number(state.model.height) || 600;
-      const cx = cb.x + cb.w / 2;
-      const cy = cb.y + cb.h / 2;
-      let sdx = 0;
-      let sdy = 0;
-      let gx = null;
-      let gy = null;
-      if (Math.abs(cx - cw / 2) <= 6) {
-        sdx = cw / 2 - cx;
-        gx = cw / 2;
+      const excludeIds = state.drag.origShapes.map((s) => s.id);
+      const snap = computeSmartSnap(cb, excludeIds);
+      state.smartGuides = snap.guides;
+      if (snap.dx !== 0 || snap.dy !== 0) {
+        movedShapes = movedShapes.map((s) => translateShape(s, snap.dx, snap.dy));
       }
-      if (Math.abs(cy - ch / 2) <= 6) {
-        sdy = ch / 2 - cy;
-        gy = ch / 2;
-      }
-      state.guides = { x: gx, y: gy };
-      if (sdx !== 0 || sdy !== 0) {
-        movedShapes = movedShapes.map((s) => translateShape(s, sdx, sdy));
-      }
+    } else {
+      state.smartGuides = [];
     }
     state.drag.previewShapes = movedShapes;
     renderOverlay();
@@ -1872,8 +2161,24 @@ function finishDrag(event) {
   if (!state.drag || (event && state.drag.pointerId !== event.pointerId)) return;
   const drag = state.drag;
   state.drag = null;
+  state.smartGuides = [];
   state.guides = { x: null, y: null };
   updateOverlayClass();
+
+  if (drag.kind === 'guide') {
+    const { width: w, height: h } = getDisplaySize();
+    const guide = state.userGuides.find((g) => g.id === drag.guideId);
+    if (guide) {
+      const limit = guide.axis === 'x' ? w : h;
+      if (guide.pos <= 0 || guide.pos >= limit) {
+        state.userGuides = state.userGuides.filter((g) => g.id !== guide.id);
+      }
+    }
+    persistState();
+    renderGuidesList();
+    renderOverlay();
+    return;
+  }
 
   if (drag.kind === 'marquee') {
     syncStyleControlsFromSelection();
@@ -2019,6 +2324,33 @@ btnGrid.addEventListener('click', () => {
 btnSnap.addEventListener('click', () => {
   state.snapToGrid = !state.snapToGrid;
   btnSnap.setAttribute('aria-pressed', String(state.snapToGrid));
+});
+
+btnGuides.addEventListener('click', () => {
+  state.showGuides = !state.showGuides;
+  btnGuides.setAttribute('aria-pressed', String(state.showGuides));
+  persistState();
+  renderOverlay();
+});
+
+function addUserGuide(axis) {
+  const { width: w, height: h } = getDisplaySize();
+  const pos = roundNum(axis === 'x' ? w / 2 : h / 2, 0);
+  state.showGuides = true;
+  btnGuides.setAttribute('aria-pressed', 'true');
+  state.userGuides.push({ id: nextShapeId('g'), axis, pos });
+  persistState();
+  renderGuidesList();
+  renderOverlay();
+}
+
+btnAddVGuide.addEventListener('click', () => addUserGuide('x'));
+btnAddHGuide.addEventListener('click', () => addUserGuide('y'));
+btnClearGuides.addEventListener('click', () => {
+  state.userGuides = [];
+  persistState();
+  renderGuidesList();
+  renderOverlay();
 });
 
 gridStepEl.addEventListener('change', () => {
@@ -2689,6 +3021,7 @@ window.addEventListener('resize', () => {
 });
 
 // ── Boot ─────────────────────────────────────────────────────────
+btnGuides.setAttribute('aria-pressed', String(state.showGuides));
 applyTheme(state.theme);
 syncInspectorVisibility();
 updateHistoryButtons();

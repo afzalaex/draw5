@@ -175,6 +175,9 @@
               <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap drawing &amp; moves to grid">
                 Snap
               </button>
+              <button type="button" id="btn-guides" class="mini-toggle" aria-pressed="true" title="Show &amp; snap to guides (hold Alt while dragging to bypass)">
+                Guides
+              </button>
             </div>
 
             <div class="style-group style-group-tight">
@@ -242,6 +245,18 @@
                       <option value="40">40 px</option>
                       <option value="50">50 px</option>
                     </select>
+                  </div>
+
+                  <div class="guides-block">
+                    <div class="inspector-row">
+                      <span class="field-label">Guides</span>
+                      <button type="button" id="btn-clear-guides" class="text-btn" hidden>Clear</button>
+                    </div>
+                    <div class="action-grid-2">
+                      <button type="button" id="btn-add-v-guide" class="insp-btn" title="Add vertical guide line">+ Vertical</button>
+                      <button type="button" id="btn-add-h-guide" class="insp-btn" title="Add horizontal guide line">+ Horizontal</button>
+                    </div>
+                    <div id="guides-list" class="guides-list"></div>
                   </div>
                 </div>
 

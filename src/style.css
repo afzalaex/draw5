@@ -956,6 +956,70 @@ input[type='range']::-moz-range-thumb {
   border-color: var(--color-error-text);
 }
 
+.guides-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.guides-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 4px 0 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+}
+
+.guide-axis {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #4da6ff;
+  min-width: 12px;
+}
+
+.guide-row input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  outline: none;
+  padding: 0;
+}
+
+.guide-rm-btn {
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.guide-rm-btn:hover {
+  background: var(--color-invert-bg);
+  color: var(--color-invert-text);
+}
+
 /* Layers list */
 .layers-list {
   display: flex;
