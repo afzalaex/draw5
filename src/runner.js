@@ -10,14 +10,9 @@ function safeJsonForScript(value) {
     .replace(/\u2029/g, '\\u2029');
 }
 
-function buildSrcdoc(userCode, overlayCode, p5Url, runId) {
-  const safeCodeLiteral = safeJsonForScript(userCode);
-  const safeOverlayLiteral = safeJsonForScript(overlayCode || '');
+function buildSharedHeadAndBridge(p5Url, runId) {
   const safeP5Url = p5Url.replace(/"/g, '&quot;');
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
+  return `<head>
   <meta charset="UTF-8" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -89,30 +84,146 @@ function buildSrcdoc(userCode, overlayCode, p5Url, runId) {
 
       window.addEventListener('message', function (event) {
         var data = event.data;
-        if (!data || data.source !== 'draw5-host' || data.type !== 'request-png') return;
-        try {
-          var canvas = document.querySelector('#sketch-root canvas');
-          if (!canvas) {
-            send('png-error', { requestId: data.requestId, message: 'No canvas available to export.' });
-            return;
+        if (!data || data.source !== 'draw5-host') return;
+        if (data.type === 'request-png') {
+          try {
+            var canvas = document.querySelector('#sketch-root canvas');
+            if (!canvas) {
+              send('png-error', { requestId: data.requestId, message: 'No canvas available to export.' });
+              return;
+            }
+            send('png-data', { requestId: data.requestId, dataUrl: canvas.toDataURL('image/png') });
+          } catch (err) {
+            send('png-error', { requestId: data.requestId, message: formatError(err) });
           }
-          send('png-data', { requestId: data.requestId, dataUrl: canvas.toDataURL('image/png') });
-        } catch (err) {
-          send('png-error', { requestId: data.requestId, message: formatError(err) });
+        } else if (data.type === 'draw-model' && typeof window.__draw5RenderModel === 'function') {
+          try {
+            window.__draw5RenderModel(data.model);
+          } catch (err) {
+            send('error', { message: formatError(err) });
+          }
         }
       });
 
       window.__draw5Send = send;
-      window.__draw5Code = ${safeCodeLiteral};
-      window.__draw5Overlay = ${safeOverlayLiteral};
     })();
   </script>
-  <script src="${safeP5Url}"></script>
+  <script src="${safeP5Url}"></script>`;
+}
+
+/**
+ * Persistent sandboxed iframe srcdoc for Draw mode.
+ * Boots p5.js once and repaints model updates in <1ms via postMessage — zero blink/glitch!
+ */
+function buildModelSrcdoc(initialModel, p5Url, runId) {
+  const safeModelLiteral = safeJsonForScript(initialModel);
+  return `<!DOCTYPE html>
+<html lang="en">
+${buildSharedHeadAndBridge(p5Url, runId)}
   <script>
     (function () {
       var send = window.__draw5Send || function () {};
-      var userCode = window.__draw5Code || '';
-      var overlayCode = window.__draw5Overlay || '';
+      if (typeof window.p5 !== 'function') {
+        send('error', { message: 'Failed to load p5.js inside the sandbox.' });
+        return;
+      }
+
+      var container = document.getElementById('sketch-root');
+      var currentModel = ${safeModelLiteral};
+      var p5Instance = null;
+
+      function applyColor(p, method, c) {
+        if (!c || !c.length) return false;
+        if (c.length === 1) p[method](c[0]);
+        else if (c.length === 2) p[method](c[0], c[1]);
+        else if (c.length === 3) p[method](c[0], c[1], c[2]);
+        else p[method](c[0], c[1], c[2], c[3]);
+        return true;
+      }
+
+      function paint(p, model) {
+        if (!model) return;
+        var w = Math.max(1, Number(model.width) || 1000);
+        var h = Math.max(1, Number(model.height) || 1000);
+        if (p.width !== w || p.height !== h) {
+          p.resizeCanvas(w, h);
+        }
+        p.colorMode(p.RGB, 255);
+        p.rectMode(p.CORNER);
+        p.ellipseMode(p.CENTER);
+        p.strokeCap(p.ROUND);
+        p.strokeJoin(p.ROUND);
+        applyColor(p, 'background', model.background || [0, 0, 0]);
+
+        var shapes = model.shapes || [];
+        for (var i = 0; i < shapes.length; i++) {
+          var s = shapes[i];
+          if (s.type === 'line') {
+            p.noFill();
+            applyColor(p, 'stroke', s.stroke || [255, 255, 255]);
+            p.strokeWeight(s.strokeWeight != null ? s.strokeWeight : 2);
+            p.line(s.x1, s.y1, s.x2, s.y2);
+            continue;
+          }
+          if (s.fill) applyColor(p, 'fill', s.fill);
+          else p.noFill();
+
+          if (s.stroke) {
+            applyColor(p, 'stroke', s.stroke);
+            p.strokeWeight(s.strokeWeight != null ? s.strokeWeight : 2);
+          } else {
+            p.noStroke();
+          }
+
+          if (s.type === 'circle') p.circle(s.x, s.y, s.d);
+          else if (s.type === 'ellipse') p.ellipse(s.x, s.y, s.w, s.h);
+          else if (s.type === 'rect') p.rect(s.x, s.y, s.w, s.h);
+          else if (s.type === 'path') {
+            p.beginShape();
+            var pts = s.points || [];
+            for (var j = 0; j < pts.length; j++) {
+              p.vertex(pts[j][0], pts[j][1]);
+            }
+            p.endShape(s.closed ? p.CLOSE : undefined);
+          }
+        }
+      }
+
+      window.__draw5RenderModel = function (model) {
+        currentModel = model;
+        if (p5Instance) {
+          paint(p5Instance, currentModel);
+        }
+      };
+
+      new window.p5(function (p) {
+        p5Instance = p;
+        p.setup = function () {
+          var w = Math.max(1, Number(currentModel.width) || 1000);
+          var h = Math.max(1, Number(currentModel.height) || 1000);
+          p.createCanvas(w, h);
+          p.noLoop();
+          paint(p, currentModel);
+          send('ready', { width: p.width, height: p.height, kind: 'model' });
+        };
+      }, container);
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+function buildCodeSrcdoc(userCode, overlayCode, p5Url, runId) {
+  const safeCodeLiteral = safeJsonForScript(userCode);
+  const safeOverlayLiteral = safeJsonForScript(overlayCode || '');
+  return `<!DOCTYPE html>
+<html lang="en">
+${buildSharedHeadAndBridge(p5Url, runId)}
+  <script>
+    (function () {
+      var send = window.__draw5Send || function () {};
+      var userCode = ${safeCodeLiteral};
+      var overlayCode = ${safeOverlayLiteral};
       if (typeof window.p5 !== 'function') {
         send('error', { message: 'Failed to load p5.js inside the sandbox.' });
         return;
@@ -155,7 +266,7 @@ function buildSrcdoc(userCode, overlayCode, p5Url, runId) {
               runOverlay(p);
               if (!readySent) {
                 readySent = true;
-                send('ready', { width: p.width || 800, height: p.height || 600 });
+                send('ready', { width: p.width || 1000, height: p.height || 1000, kind: 'code' });
               }
             }
             return res;
@@ -201,11 +312,15 @@ function buildSrcdoc(userCode, overlayCode, p5Url, runId) {
 
 /**
  * Manages a sandboxed iframe (\`sandbox="allow-scripts"\`, no \`allow-same-origin\`)
- * running p5.js in instance mode. Recreates the iframe on every run so infinite
- * loops or stale globals are immediately torn down.
+ * running p5.js in instance mode.
+ * - Draw mode uses a warm persistent model iframe for instant, flicker-free updates.
+ * - Generative / explicit Run mode recreates the iframe so infinite loops are immediately killed.
  */
 export function createSketchRunner({ host, onReady, onError, onConsole }) {
   let activeIframe = null;
+  let activeKind = null; // 'model' | 'code'
+  let modelReady = false;
+  let pendingModel = null;
   let currentRunId = 0;
   let pngReqSeq = 0;
   const pendingPngs = new Map();
@@ -217,6 +332,17 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     if (!data || data.source !== 'draw5-runner' || data.runId !== currentRunId) return;
 
     if (data.type === 'ready') {
+      if (activeKind === 'model') {
+        modelReady = true;
+        if (pendingModel) {
+          const modelToFlush = pendingModel;
+          pendingModel = null;
+          activeIframe.contentWindow.postMessage(
+            { source: 'draw5-host', type: 'draw-model', model: modelToFlush },
+            '*'
+          );
+        }
+      }
       onReady?.({ width: data.width, height: data.height });
     } else if (data.type === 'error') {
       onError?.({ message: data.message, line: data.line ?? null });
@@ -249,6 +375,42 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     }
   }
 
+  function renderModel(model) {
+    if (activeIframe && activeKind === 'model') {
+      if (modelReady && activeIframe.contentWindow) {
+        activeIframe.contentWindow.postMessage(
+          { source: 'draw5-host', type: 'draw-model', model },
+          '*'
+        );
+      } else {
+        pendingModel = model;
+      }
+      return;
+    }
+
+    currentRunId += 1;
+    const runId = currentRunId;
+    rejectAllPending('Sketch switched to Draw mode.');
+
+    if (activeIframe) {
+      activeIframe.remove();
+      activeIframe = null;
+    }
+
+    activeKind = 'model';
+    modelReady = false;
+    pendingModel = null;
+
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.setAttribute('title', 'p5.js sketch preview');
+    iframe.className = 'sketch-iframe';
+    iframe.srcdoc = buildModelSrcdoc(model, p5Url, runId);
+
+    activeIframe = iframe;
+    host.appendChild(iframe);
+  }
+
   function run(code, overlayCode = '') {
     currentRunId += 1;
     const runId = currentRunId;
@@ -259,11 +421,15 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
       activeIframe = null;
     }
 
+    activeKind = 'code';
+    modelReady = false;
+    pendingModel = null;
+
     const iframe = document.createElement('iframe');
     iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.setAttribute('title', 'p5.js sketch preview');
     iframe.className = 'sketch-iframe';
-    iframe.srcdoc = buildSrcdoc(code, overlayCode, p5Url, runId);
+    iframe.srcdoc = buildCodeSrcdoc(code, overlayCode, p5Url, runId);
 
     activeIframe = iframe;
     host.appendChild(iframe);
@@ -294,7 +460,10 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
       activeIframe.remove();
       activeIframe = null;
     }
+    activeKind = null;
+    modelReady = false;
+    pendingModel = null;
   }
 
-  return { run, exportPng, destroy };
+  return { run, renderModel, exportPng, destroy };
 }

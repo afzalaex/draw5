@@ -1564,6 +1564,15 @@ function applyActiveChange({
   applyModelChange({ run, previewShape, syncJs, syncSvg });
 }
 
+function renderLiveModel() {
+  state.hasError = false;
+  clearConsole();
+  state.pendingShapePreview = null;
+  setSyncStatus();
+  runner.renderModel(state.model);
+  renderOverlay();
+}
+
 function applyModelChange({
   run = true,
   previewShape = null,
@@ -1588,7 +1597,7 @@ function applyModelChange({
   syncStyleControlsFromSelection();
   persistState();
   if (run) {
-    runSketch(code, previewShape);
+    renderLiveModel();
   } else {
     renderOverlay();
   }
@@ -1657,7 +1666,11 @@ function handleCodeEdited(code) {
   persistState();
 
   if (state.autoRun) {
-    runSketch(code);
+    if (parsed.ok) {
+      renderLiveModel();
+    } else {
+      runSketch(code);
+    }
   } else {
     renderOverlay();
   }
@@ -2374,7 +2387,6 @@ function switchMode(targetMode) {
   if (targetMode === 'draw' && state.mode === 'model') return;
   if (targetMode === 'generative' && state.mode === 'custom') return;
 
-  pushHistory();
   clearSelection();
   state.penDraft = null;
 
@@ -3029,4 +3041,8 @@ updateFrameDimensions();
 syncStyleControlsFromSelection();
 updateMeta();
 setSyncStatus();
-runSketch(initial.code);
+if (initial.mode === 'custom') {
+  runSketch(initial.code);
+} else {
+  renderLiveModel();
+}
