@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>draw5 — Draw, p5.js &amp; SVG</title>
+    <meta name="color-scheme" content="dark light" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="topbar-group topbar-brand">
+          <svg class="brand-mark" width="24" height="18" viewBox="0 0 24 18" aria-hidden="true">
+            <path d="M0 0h5v2H2v14h3v2H0V0z" fill="currentColor" />
+            <path d="M24 0h-5v2h3v14h-3v2h5V0z" fill="currentColor" />
+            <polygon points="6.5,13 10.5,5 14.5,13" fill="currentColor" />
+            <circle cx="15.8" cy="7.2" r="2.2" fill="#e0475b" />
+          </svg>
+          <span class="brand-name">draw5</span>
+        </div>
+
+        <nav class="topbar-group tool-strip" aria-label="Drawing tools">
+          <button type="button" class="tool-btn" data-tool="select" title="Select &amp; move (V) · Duplicate (Ctrl/Cmd+D)" aria-label="Select tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M5 3l14 9-6.5 1.5L9 20z" />
+            </svg>
+            <span>Select</span>
+          </button>
+          <button type="button" class="tool-btn" data-tool="pen" title="Freehand pen (P)" aria-label="Pen tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M12 19l7-7 3 3-7 7-3-3z" />
+              <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
+              <path d="M2 2l7.586 7.586" />
+            </svg>
+            <span>Pen</span>
+          </button>
+          <button type="button" class="tool-btn active" data-tool="circle" title="Circle (C)" aria-label="Circle tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="8" />
+            </svg>
+            <span>Circle</span>
+          </button>
+          <button type="button" class="tool-btn" data-tool="rect" title="Rectangle (R)" aria-label="Rectangle tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter">
+              <rect x="4" y="5" width="16" height="14" />
+            </svg>
+            <span>Rect</span>
+          </button>
+          <button type="button" class="tool-btn" data-tool="line" title="Line (L)" aria-label="Line tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+              <line x1="5" y1="19" x2="19" y2="5" />
+            </svg>
+            <span>Line</span>
+          </button>
+          <span class="toolbar-sep" aria-hidden="true"></span>
+          <button type="button" class="tool-btn" data-tool="interact" title="Interact with live sketch (I)" aria-label="Interact with sketch">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M18 11V6a2 2 0 0 0-4 0" />
+              <path d="M14 10V4a2 2 0 0 0-4 0v6" />
+              <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+              <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+            </svg>
+            <span>Interact</span>
+          </button>
+        </nav>
+
+        <div class="topbar-group topbar-actions">
+          <button type="button" id="btn-run" class="action-btn action-primary" title="Run sketch (Ctrl/Cmd+Enter)">
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <polygon points="2,1 11,6 2,11" />
+            </svg>
+            <span>Run</span>
+          </button>
+          <label class="toggle-chip" title="Automatically re-run sketch on edit">
+            <input type="checkbox" id="toggle-autorun" checked />
+            <span>Auto</span>
+          </label>
+          <span class="toolbar-sep" aria-hidden="true"></span>
+          <button type="button" id="btn-toggle-svg" class="action-btn" aria-pressed="false" title="Toggle editable SVG panel">
+            SVG
+          </button>
+          <button type="button" id="btn-clear" class="action-btn" title="Clear canvas">
+            Clear
+          </button>
+          <span class="toolbar-sep" aria-hidden="true"></span>
+          <button type="button" id="btn-export-js" class="action-btn" title="Download sketch.js">
+            Export JS
+          </button>
+          <button type="button" id="btn-export-svg" class="action-btn" title="Download sketch.svg">
+            Export SVG
+          </button>
+          <span class="toolbar-sep" aria-hidden="true"></span>
+          <button type="button" id="btn-theme" class="icon-btn icon-btn-bordered" title="Switch to light theme" aria-label="Toggle light or dark theme">
+            <svg class="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+            </svg>
+            <svg class="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace" id="workspace">
+        <section class="pane pane-canvas" aria-label="Drawing canvas">
+          <div class="style-bar">
+            <div class="style-group">
+              <label class="swatch-control" title="Fill color">
+                <input type="checkbox" id="fill-enabled" checked aria-label="Enable fill" />
+                <span class="swatch-label">Fill</span>
+                <input type="color" id="fill-color" value="#e0475b" aria-label="Fill color picker" />
+              </label>
+
+              <label class="swatch-control" title="Stroke color">
+                <input type="checkbox" id="stroke-enabled" checked aria-label="Enable stroke" />
+                <span class="swatch-label">Stroke</span>
+                <input type="color" id="stroke-color" value="#ffffff" aria-label="Stroke color picker" />
+              </label>
+
+              <label class="weight-control" title="Stroke weight">
+                <span class="swatch-label">Weight</span>
+                <input type="range" id="stroke-weight" min="1" max="20" step="1" value="3" aria-label="Stroke weight slider" />
+                <span id="stroke-weight-val" class="mono-val">3</span>
+              </label>
+
+              <label class="swatch-control swatch-bg" title="Canvas background color">
+                <span class="swatch-label">BG</span>
+                <input type="color" id="bg-color" value="#000000" aria-label="Background color picker" />
+              </label>
+            </div>
+
+            <div class="style-group style-group-tight">
+              <button type="button" id="btn-undo" class="icon-btn" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" disabled>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+                  <path d="M9 14L4 9l5-5" />
+                  <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+                </svg>
+              </button>
+              <button type="button" id="btn-redo" class="icon-btn" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" disabled>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+                  <path d="M15 14l5-5-5-5" />
+                  <path d="M4 20v-7a4 4 0 0 1 4-4h12" />
+                </svg>
+              </button>
+              <button type="button" id="btn-duplicate" class="icon-btn" title="Duplicate selected shape (Ctrl/Cmd+D)" aria-label="Duplicate selected shape" hidden>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+                  <rect x="9" y="9" width="12" height="12" />
+                  <path d="M5 15H4V4h11v1" />
+                </svg>
+              </button>
+              <button type="button" id="btn-delete" class="icon-btn icon-danger" title="Delete selected shape (Del)" aria-label="Delete selected shape" hidden>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+                  <path d="M3 6h18" />
+                  <path d="M8 6V4h8v2" />
+                  <path d="M19 6l-1 14H6L5 6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="canvas-stage" id="canvas-stage">
+            <div class="custom-banner" id="custom-banner" hidden>
+              <span>Custom p5.js mode — drawing shapes is paused to protect your code.</span>
+              <div class="custom-banner-actions">
+                <button type="button" id="btn-banner-interact" class="banner-btn">Interact</button>
+                <button type="button" id="btn-banner-reset" class="banner-btn banner-btn-subtle">Reset to shapes</button>
+              </div>
+            </div>
+
+            <div class="sketch-frame" id="sketch-frame">
+              <div id="runner-host" class="runner-host"></div>
+              <svg
+                id="draw-overlay"
+                class="draw-overlay"
+                viewBox="0 0 800 600"
+                preserveAspectRatio="xMidYMid meet"
+                aria-label="Drawing surface"
+              ></svg>
+            </div>
+          </div>
+
+          <footer class="pane-footer">
+            <span id="canvas-meta" class="mono-val">800 × 600 · 5 shapes</span>
+            <span id="tool-hint" class="hint-text">Drag outward from center to draw a circle</span>
+            <span id="cursor-coords" class="mono-val">x: —, y: —</span>
+          </footer>
+        </section>
+
+        <div class="split-divider" id="split-divider" role="separator" aria-orientation="vertical" aria-label="Resize editor pane"></div>
+
+        <section class="pane pane-editors" id="pane-editors" aria-label="Code and SVG editors">
+          <div class="editor-section editor-js">
+            <div class="editor-header">
+              <div class="editor-title">
+                <span class="file-dot file-dot-js" aria-hidden="true"></span>
+                <span>sketch.js</span>
+                <span id="sync-badge" class="status-badge status-synced">Synced</span>
+              </div>
+              <div class="editor-header-right">
+                <span class="editor-meta">Ctrl/⌘+Enter</span>
+                <button type="button" id="btn-copy-js" class="header-mini-btn" title="Copy p5.js code">Copy</button>
+              </div>
+            </div>
+            <div id="js-editor" class="editor-host"></div>
+          </div>
+
+          <div class="editor-section editor-svg" id="svg-pane" hidden>
+            <div class="editor-header">
+              <div class="editor-title">
+                <span class="file-dot file-dot-svg" aria-hidden="true"></span>
+                <span>sketch.svg</span>
+                <span id="svg-badge" class="status-badge status-synced">Live</span>
+              </div>
+              <div class="editor-header-right">
+                <span class="editor-meta">Editable XML</span>
+                <button type="button" id="btn-copy-svg" class="header-mini-btn" title="Copy SVG markup">Copy</button>
+              </div>
+            </div>
+            <div id="svg-editor" class="editor-host"></div>
+          </div>
+
+          <div class="console-bar" id="console-bar" hidden>
+            <div class="console-header">
+              <span id="console-title">Console</span>
+              <button type="button" id="btn-clear-console" class="console-clear">Clear</button>
+            </div>
+            <div id="console-output" class="console-output" role="log" aria-live="polite"></div>
+          </div>
+
+          <footer class="pane-footer editor-attribution">
+            <span>
+              FROM
+              <a href="https://aex.design" target="_blank" rel="noopener noreferrer">AEX DESIGNS</a>
+            </span>
+          </footer>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
