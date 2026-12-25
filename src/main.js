@@ -162,6 +162,7 @@ const svgBadgeEl = document.getElementById('svg-badge');
 const jsEditorHost = document.getElementById('js-editor');
 const svgEditorHost = document.getElementById('svg-editor');
 const btnCopyJs = document.getElementById('btn-copy-js');
+const btnOpenP5 = document.getElementById('btn-open-p5');
 const btnCopySvg = document.getElementById('btn-copy-svg');
 
 const consoleBarEl = document.getElementById('console-bar');
@@ -1815,20 +1816,65 @@ btnTheme.addEventListener('click', () => {
   applyTheme(state.theme === 'dark' ? 'light' : 'dark');
 });
 
-async function copyWithFeedback(button, text) {
-  const orig = button.textContent;
+function copyTextSync(text) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    button.textContent = 'Copied';
+    return true;
   } catch (_) {
-    button.textContent = 'Failed';
+    return copyTextSync(text);
   }
+}
+
+async function copyWithFeedback(button, text, doneLabel = 'Copied') {
+  const orig = button.textContent;
+  const ok = await copyText(text);
+  button.textContent = ok ? doneLabel : 'Failed';
   setTimeout(() => {
     button.textContent = orig;
-  }, 1200);
+  }, ok && doneLabel !== 'Copied' ? 2400 : 1200);
+  return ok;
 }
 
 btnCopyJs.addEventListener('click', () => copyWithFeedback(btnCopyJs, jsEditor.getValue()));
+btnOpenP5.addEventListener('click', () => {
+  const code = jsEditor.getValue();
+  // Copy synchronously before opening the tab so both clipboard focus and the popup gesture succeed.
+  const synced = copyTextSync(code);
+  const clipPromise = navigator.clipboard?.writeText
+    ? navigator.clipboard.writeText(code).then(() => true).catch(() => synced)
+    : Promise.resolve(synced);
+  window.open('https://editor.p5js.org/', '_blank', 'noopener,noreferrer');
+
+  const orig = btnOpenP5.textContent;
+  clipPromise.then((ok) => {
+    btnOpenP5.textContent = ok ? 'Copied · Paste' : 'Failed';
+    setTimeout(() => {
+      btnOpenP5.textContent = orig;
+    }, ok ? 2400 : 1200);
+    appendConsole(
+      ok ? 'log' : 'warn',
+      ok
+        ? 'Copied sketch.js — paste it into editor.p5js.org to run or save there.'
+        : 'Opened editor.p5js.org (clipboard copy failed — use Copy button).'
+    );
+  });
+});
 btnCopySvg.addEventListener('click', () => {
   const content =
     state.mode === 'custom'
