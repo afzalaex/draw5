@@ -1876,11 +1876,11 @@ btnOpenP5.addEventListener('click', async () => {
   if (ok) {
     p5ModalTitleEl.textContent = 'Code copied';
     p5ModalBodyEl.innerHTML =
-      '<code>sketch.js</code> has been copied to your clipboard. Open the p5.js Web Editor and paste it in to run or save your sketch.';
+      "<code>sketch.js</code> is copied to your clipboard. Click below and we'll open <code>editor.p5js.org</code> — just paste it in to run or save.";
   } else {
-    p5ModalTitleEl.textContent = 'Open p5.js Editor';
+    p5ModalTitleEl.textContent = 'Opening p5.js Editor';
     p5ModalBodyEl.innerHTML =
-      'Could not access the clipboard automatically. Use <code>Copy</code> in the editor header, then paste into <code>editor.p5js.org</code>.';
+      "Clipboard access was blocked. Copy <code>sketch.js</code> using the Copy button, then click below and we'll open <code>editor.p5js.org</code>.";
   }
   p5ModalEl.hidden = false;
   p5ModalOpenLink.focus();
