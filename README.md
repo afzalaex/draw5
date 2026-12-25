@@ -7,11 +7,11 @@ Everything runs locally in the browser with no backend, no database, and no auth
 ## Features
 
 - **3-way live sync**: draw or edit shapes on the canvas ↔ edit `sketch.js` ↔ edit `sketch.svg`.
-- **Draw over generative code**: load or write arbitrary p5.js loops/noise sketches and keep drawing shapes freely on top as an editable overlay layer (`Layers` shows the generative base layer underneath); click **Bake to JS** to emit standalone `drawOverlayShapes()` code into `sketch.js`.
+- **Draw vs Generative toggle**: flip cleanly between non-generative **Draw** mode (full drawing tools, Inspector, Layers, and 3-way SVG/p5.js sync) and distraction-free **Generative** mode (pure p5.js editor UI with drawing tools hidden, interactive canvas, and SVG disabled), preserving both sides across switches.
 - **Direct canvas editing**: drag-to-resize corner handles, line endpoint handles, polygon/path vertex editing (double-click any path), `Shift`-constrain squares/circles/45° angles, and arrow-key nudging (`Shift` = `10px`).
 - **Drawing tools**: `Select` (`V`), `Pencil` (`B` — freehand), `Pen` (`P` — click-to-place vector path/polygon), `Circle` (`C`), `Ellipse` (`E`), `Rect` (`R`), `Line` (`L`), and `Interact` (`I`).
 - **Inspector & Layers**: numeric position/size inputs, fill/stroke colors and opacity (`0–100%`), stroke weight, canvas width/height, grid overlay + snap-to-grid + center guides, shape alignment, z-order layer controls, duplicate (`Ctrl/⌘+D`), and undo/redo.
-- **Draw vs Generative toggle**: flip cleanly between non-generative **Draw** mode (editable shapes synced 3 ways) and **Generative** mode (live p5.js loops/noise with freehand overlay drawing preserved across switches), with `Copy` buttons and export to **JS**, **SVG**, or **PNG**.
+- **Exports**: `Copy` buttons and export to **JS**, **SVG** (in Draw mode), or **PNG**.
 - **Themes & editors**: Dark/Light theme toggle with CodeMirror 6 (`JetBrains Mono`), syntax highlighting, and live error/console reporting.
 
 ## Development

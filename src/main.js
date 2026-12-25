@@ -75,15 +75,13 @@ const TOOL_HINTS = {
 };
 
 // ── DOM References ───────────────────────────────────────────────
+const appShellEl = document.getElementById('app');
 const workspaceEl = document.getElementById('workspace');
 const splitDividerEl = document.getElementById('split-divider');
 const canvasStageEl = document.getElementById('canvas-stage');
 const sketchFrameEl = document.getElementById('sketch-frame');
 const runnerHostEl = document.getElementById('runner-host');
 const overlayEl = document.getElementById('draw-overlay');
-const customBannerEl = document.getElementById('custom-banner');
-const btnBannerBake = document.getElementById('btn-banner-bake');
-const btnBannerInteract = document.getElementById('btn-banner-interact');
 
 const toolButtons = Array.from(document.querySelectorAll('.tool-btn'));
 const btnRun = document.getElementById('btn-run');
@@ -308,6 +306,8 @@ function setBadge(el, text, variant) {
 
 function setSyncStatus() {
   const isGen = state.mode === 'custom';
+  appShellEl.classList.toggle('is-generative', isGen);
+
   if (state.hasError) {
     setBadge(syncBadgeEl, 'Error', 'error');
   } else if (isGen) {
@@ -315,17 +315,38 @@ function setSyncStatus() {
   } else {
     setBadge(syncBadgeEl, 'Synced', 'synced');
   }
+
   btnModeDraw.classList.toggle('active', !isGen);
   btnModeDraw.setAttribute('aria-pressed', String(!isGen));
   btnModeGen.classList.toggle('active', isGen);
   btnModeGen.setAttribute('aria-pressed', String(isGen));
-  customBannerEl.hidden = !isGen;
+
+  // Grey out SVG toggle + Export SVG in generative mode
+  btnToggleSvg.classList.toggle('is-disabled', isGen);
+  btnToggleSvg.setAttribute('aria-disabled', String(isGen));
+  if (isGen) {
+    btnToggleSvg.removeAttribute('title');
+  } else {
+    btnToggleSvg.title = 'Toggle editable SVG panel';
+  }
+
+  btnExportSvg.classList.toggle('is-disabled', isGen);
+  btnExportSvg.setAttribute('aria-disabled', String(isGen));
+  btnExportSvg.title = isGen ? 'SVG is not supported in generative mode' : 'Download sketch.svg';
+
+  if (isGen && state.svgOpen) {
+    state.svgOpen = false;
+    svgPaneEl.hidden = true;
+    btnToggleSvg.setAttribute('aria-pressed', 'false');
+  }
+
   updateOverlayClass();
+  fitSketchFrame();
 }
 
 function updateOverlayClass() {
   overlayEl.classList.remove('mode-select', 'mode-grab', 'mode-grabbing', 'mode-interact', 'mode-locked');
-  if (state.tool === 'interact') {
+  if (state.mode === 'custom' || state.tool === 'interact') {
     overlayEl.classList.add('mode-interact');
   } else if (state.drag?.kind === 'move') {
     overlayEl.classList.add('mode-grabbing');
@@ -336,18 +357,20 @@ function updateOverlayClass() {
 
 function getSelectedShape() {
   if (!state.selectedId) return null;
-  return getActiveShapes().find((s) => s.id === state.selectedId) || null;
+  return state.model.shapes.find((s) => s.id === state.selectedId) || null;
 }
 
 function updateMeta() {
-  const count = getActiveShapes().length;
-  let shapeLabel;
   if (state.mode === 'custom') {
-    shapeLabel = count > 0 ? `generative + ${count} drawn` : 'generative sketch';
-  } else {
-    shapeLabel = `${count} ${count === 1 ? 'shape' : 'shapes'}`;
+    canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · p5.js`;
+    toolHintEl.textContent = 'Generative sketch · pointer interacts with live canvas';
+    btnDuplicate.hidden = true;
+    btnDelete.hidden = true;
+    return;
   }
-  canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · ${shapeLabel}`;
+
+  const count = state.model.shapes.length;
+  canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · ${count} ${count === 1 ? 'shape' : 'shapes'}`;
 
   if (state.vertexEditMode) {
     toolHintEl.textContent = 'Drag vertex handles to reshape · click outside or Esc when done';
@@ -360,7 +383,6 @@ function updateMeta() {
   const hasSel = Boolean(state.selectedId);
   btnDuplicate.hidden = !hasSel;
   btnDelete.hidden = !hasSel;
-  btnBannerBake.hidden = !(state.mode === 'custom' && state.overlayShapes.length > 0);
 }
 
 function updateFrameDimensions() {
@@ -378,9 +400,8 @@ function fitSketchFrame() {
   const w = Math.max(1, Number(state.model.width) || 800);
   const h = Math.max(1, Number(state.model.height) || 600);
   const rect = canvasStageEl.getBoundingClientRect();
-  const bannerHeight = customBannerEl.hidden ? 0 : customBannerEl.offsetHeight + 12;
   const availW = Math.max(120, rect.width - 36);
-  const availH = Math.max(120, rect.height - 36 - bannerHeight);
+  const availH = Math.max(120, rect.height - 36);
   const scale = Math.min(availW / w, availH / h);
   sketchFrameEl.style.width = `${Math.floor(w * scale)}px`;
   sketchFrameEl.style.height = `${Math.floor(h * scale)}px`;
@@ -415,12 +436,7 @@ function appendConsole(level, message) {
   }
 }
 
-function flashCustomBanner() {
-  customBannerEl.classList.remove('flash');
-  void customBannerEl.offsetWidth;
-  customBannerEl.classList.add('flash');
-  setTimeout(() => customBannerEl.classList.remove('flash'), 320);
-}
+function flashCustomBanner() {}
 
 // ── Inspector & Layers Sync ──────────────────────────────────────
 function syncInspectorVisibility() {
@@ -937,6 +953,7 @@ function renderPenDraft() {
 
 function renderOverlay() {
   overlayEl.innerHTML = '';
+  if (state.mode === 'custom') return;
   renderGridOverlay();
 
   if (state.pendingShapePreview) {
@@ -1038,8 +1055,7 @@ function runSketch(code, previewShape = null) {
     }, 600);
   }
   setSyncStatus();
-  const overlayCode = state.mode === 'custom' ? emitOverlayDrawBody(state.overlayShapes) : '';
-  runner.run(code, overlayCode);
+  runner.run(code, '');
   renderOverlay();
 }
 
@@ -1694,6 +1710,7 @@ btnToggleInspector.addEventListener('click', () => {
 });
 
 btnToggleSvg.addEventListener('click', () => {
+  if (state.mode === 'custom') return;
   state.svgOpen = !state.svgOpen;
   svgPaneEl.hidden = !state.svgOpen;
   btnToggleSvg.setAttribute('aria-pressed', String(state.svgOpen));
@@ -1748,10 +1765,10 @@ function switchMode(targetMode) {
     applyModelChange({ run: true, clearOverlay: false });
   } else {
     state.mode = 'custom';
+    state.overlayShapes = [];
     const code = state.generativeCode || DEFAULT_GENERATIVE_CODE;
     jsEditor.setValue(code, { silent: true });
-    svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
-    setBadge(svgBadgeEl, state.overlayShapes.length > 0 ? 'Overlay' : 'Paused', 'custom');
+    setBadge(svgBadgeEl, 'Paused', 'custom');
     updateFrameDimensions();
     syncStyleControlsFromSelection();
     updateMeta();
@@ -1781,28 +1798,7 @@ btnClear.addEventListener('click', () => {
   applyModelChange({ run: true });
 });
 
-btnBannerBake.addEventListener('click', () => {
-  if (state.mode !== 'custom' || state.overlayShapes.length === 0) return;
-  const count = state.overlayShapes.length;
-  const baked = bakeShapesIntoP5(jsEditor.getValue(), state.overlayShapes);
-  pushHistory();
-  state.overlayShapes = [];
-  state.generativeCode = baked;
-  state.selectedId = null;
-  state.vertexEditMode = false;
-  state.penDraft = null;
-  jsEditor.setValue(baked, { silent: true });
-  svgEditor.setValue(modelToSVG(getOverlaySvgModel()), { silent: true });
-  setBadge(svgBadgeEl, 'Paused', 'custom');
-  syncStyleControlsFromSelection();
-  updateMeta();
-  setSyncStatus();
-  persistState();
-  runSketch(baked);
-  appendConsole('log', `Baked ${count} drawn ${count === 1 ? 'shape' : 'shapes'} into sketch.js as drawOverlayShapes().`);
-});
-
-btnBannerInteract.addEventListener('click', () => setTool('interact'));
+// Generative mode hides the banner buttons — no listeners needed.
 
 function applyTheme(nextTheme) {
   state.theme = nextTheme === 'light' ? 'light' : 'dark';
@@ -1857,28 +1853,14 @@ function downloadFile(filename, content, mimeType) {
 
 btnExportJs.addEventListener('click', () => {
   closeAllMenus();
-  const content =
-    state.mode === 'custom' && state.overlayShapes.length > 0
-      ? bakeShapesIntoP5(jsEditor.getValue(), state.overlayShapes)
-      : jsEditor.getValue();
-  downloadFile('sketch.js', content, 'application/javascript;charset=utf-8');
+  downloadFile('sketch.js', jsEditor.getValue(), 'application/javascript;charset=utf-8');
 });
 
 btnExportSvg.addEventListener('click', () => {
+  if (state.mode === 'custom') return;
   closeAllMenus();
-  const svgContent =
-    state.mode === 'custom'
-      ? modelToSVG(getOverlaySvgModel())
-      : state.svgOpen
-      ? svgEditor.getValue()
-      : modelToSVG(state.model);
+  const svgContent = state.svgOpen ? svgEditor.getValue() : modelToSVG(state.model);
   downloadFile('sketch.svg', svgContent, 'image/svg+xml;charset=utf-8');
-  if (state.mode === 'custom') {
-    appendConsole(
-      'warn',
-      'Exported drawn overlay shapes as SVG (generative code cannot be auto-converted to vector SVG).'
-    );
-  }
 });
 
 btnExportPng.addEventListener('click', async () => {
@@ -2155,7 +2137,7 @@ window.addEventListener('keydown', (event) => {
   }
 
   if (mod && event.key.toLowerCase() === 'd') {
-    if (state.selectedId) {
+    if (state.selectedId && state.mode === 'model') {
       event.preventDefault();
       duplicateSelected();
     }
@@ -2169,7 +2151,7 @@ window.addEventListener('keydown', (event) => {
   }
 
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
-    const shape = getSelectedShape();
+    const shape = state.mode === 'model' ? getSelectedShape() : null;
     if (shape) {
       event.preventDefault();
       const step = event.shiftKey ? 10 : 1;
@@ -2184,6 +2166,8 @@ window.addEventListener('keydown', (event) => {
     }
     return;
   }
+
+  if (state.mode === 'custom') return;
 
   switch (event.key.toLowerCase()) {
     case 'v':

@@ -25,7 +25,7 @@
           <span class="brand-name">draw5</span>
         </div>
 
-        <nav class="topbar-group tool-strip" aria-label="Drawing tools">
+        <nav class="topbar-group tool-strip" id="tool-strip" aria-label="Drawing tools">
           <button type="button" class="tool-btn" data-tool="select" title="Select, move &amp; resize (V)" aria-label="Select tool">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
               <path d="M5 3l14 9-6.5 1.5L9 20z" />
@@ -108,7 +108,7 @@
           <button type="button" id="btn-toggle-inspector" class="action-btn" aria-pressed="true" title="Toggle canvas inspector &amp; layers">
             Panel
           </button>
-          <button type="button" id="btn-toggle-svg" class="action-btn" aria-pressed="false" title="Toggle editable SVG panel">
+          <button type="button" id="btn-toggle-svg" class="action-btn" aria-pressed="false" title="Toggle editable SVG panel" data-tooltip="SVG is not supported in generative mode">
             SVG
           </button>
           <div class="dropdown-wrap">
@@ -147,7 +147,7 @@
 
       <main class="workspace" id="workspace">
         <section class="pane pane-canvas" aria-label="Drawing canvas">
-          <div class="style-bar">
+          <div class="style-bar" id="style-bar">
             <div class="style-group">
               <label class="swatch-control" title="Fill color">
                 <input type="checkbox" id="fill-enabled" checked aria-label="Enable fill" />
@@ -335,14 +335,6 @@
             </aside>
 
             <div class="canvas-stage" id="canvas-stage">
-              <div class="custom-banner" id="custom-banner" hidden>
-                <span>Generative mode — draw shapes freely on top.</span>
-                <div class="custom-banner-actions">
-                  <button type="button" id="btn-banner-bake" class="banner-btn" hidden>Bake to JS</button>
-                  <button type="button" id="btn-banner-interact" class="banner-btn banner-btn-subtle">Interact</button>
-                </div>
-              </div>
-
               <div class="sketch-frame" id="sketch-frame">
                 <div id="runner-host" class="runner-host"></div>
                 <svg
