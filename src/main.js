@@ -330,12 +330,12 @@ const state = {
   generativeCode: initial.generativeCode,
   mode: initial.mode, // 'model' | 'custom'
   theme: loadInitialTheme(),
-  tool: 'circle',
+  tool: 'select',
   selectedIds: [],
   vertexEditMode: false,
   autoRun: true,
   inspectorOpen: window.innerWidth >= 1024,
-  svgOpen: false,
+  svgOpen: initial.mode !== 'custom',
   showGrid: false,
   snapToGrid: false,
   showGuides: initial.showGuides,
@@ -3328,6 +3328,8 @@ window.addEventListener('resize', () => {
 });
 
 // ── Boot ─────────────────────────────────────────────────────────
+svgPaneEl.hidden = !state.svgOpen;
+btnToggleSvg.setAttribute('aria-pressed', String(state.svgOpen));
 syncGuidesButton();
 applyTheme(state.theme);
 syncInspectorVisibility();

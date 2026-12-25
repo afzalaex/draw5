@@ -281,7 +281,8 @@ a {
 /* Pure p5.js Generative mode hides all drawing chrome */
 .is-generative #tool-strip,
 .is-generative #style-bar,
-.is-generative #inspector {
+.is-generative #inspector,
+.is-generative #svg-pane {
   display: none !important;
 }
 
