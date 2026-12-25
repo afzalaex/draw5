@@ -37,6 +37,20 @@ export function normalizeColor(color) {
   return null;
 }
 
+export function getColorAlphaPercent(color) {
+  const norm = normalizeColor(color);
+  if (!norm) return 100;
+  if (norm.length === 4) return Math.round((norm[3] / 255) * 100);
+  return 100;
+}
+
+export function withColorAlphaPercent(color, percent) {
+  const norm = normalizeColor(color);
+  if (!norm) return null;
+  const alphaByte = clampByte((Math.max(0, Math.min(100, Number(percent))) / 100) * 255);
+  return alphaByte < 255 ? [norm[0], norm[1], norm[2], alphaByte] : [norm[0], norm[1], norm[2]];
+}
+
 export function rgbToHex(color, fallback = '#000000') {
   const norm = normalizeColor(color);
   if (!norm) return fallback;
@@ -95,7 +109,7 @@ export function cloneModel(model) {
   return {
     width: model.width,
     height: model.height,
-    background: model.background ? [...model.background] : [255, 255, 255],
+    background: model.background ? [...model.background] : [0, 0, 0],
     shapes: model.shapes.map(cloneShape),
   };
 }
@@ -174,6 +188,23 @@ export function createStarterModel() {
   };
 }
 
+export function getShapeLabel(shape) {
+  switch (shape.type) {
+    case 'circle':
+      return 'Circle';
+    case 'ellipse':
+      return 'Ellipse';
+    case 'rect':
+      return 'Rect';
+    case 'line':
+      return 'Line';
+    case 'path':
+      return shape.closed ? 'Polygon' : 'Path';
+    default:
+      return 'Shape';
+  }
+}
+
 function perpendicularDistance(pt, lineStart, lineEnd) {
   const dx = lineEnd[0] - lineStart[0];
   const dy = lineEnd[1] - lineStart[1];
@@ -183,10 +214,6 @@ function perpendicularDistance(pt, lineStart, lineEnd) {
   return num / Math.sqrt(lenSq);
 }
 
-/**
- * Ramer-Douglas-Peucker simplification so recorded freehand strokes emit
- * clean, readable vertex() lists instead of hundreds of dense samples.
- */
 export function simplifyPoints(points, epsilon = 2.4) {
   if (points.length <= 2) return points.map(([x, y]) => [roundNum(x, 0), roundNum(y, 0)]);
 
@@ -272,6 +299,119 @@ export function translateShape(shape, dx, dy) {
     default:
       return shape;
   }
+}
+
+/**
+ * Resizes a shape cleanly using a corner handle ('nw' | 'ne' | 'se' | 'sw')
+ * or endpoint handle ('p1' | 'p2' for line) relative to the original shape.
+ */
+export function resizeShapeByHandle(orig, handle, pt, { shiftKey = false } = {}) {
+  if (orig.type === 'line') {
+    if (handle === 'p1') {
+      return { ...orig, x1: roundNum(pt.x, 0), y1: roundNum(pt.y, 0) };
+    }
+    if (handle === 'p2') {
+      return { ...orig, x2: roundNum(pt.x, 0), y2: roundNum(pt.y, 0) };
+    }
+    return orig;
+  }
+
+  if (orig.type === 'circle') {
+    const r = Math.max(4, Math.hypot(pt.x - orig.x, pt.y - orig.y));
+    return { ...orig, d: roundNum(r * 2, 0) };
+  }
+
+  if (orig.type === 'ellipse') {
+    let rx = Math.max(4, Math.abs(pt.x - orig.x));
+    let ry = Math.max(4, Math.abs(pt.y - orig.y));
+    if (shiftKey) {
+      const m = Math.max(rx, ry);
+      rx = m;
+      ry = m;
+    }
+    return { ...orig, w: roundNum(rx * 2, 0), h: roundNum(ry * 2, 0) };
+  }
+
+  if (orig.type === 'rect') {
+    const anchorX = handle.includes('w') ? orig.x + orig.w : orig.x;
+    const anchorY = handle.includes('n') ? orig.y + orig.h : orig.y;
+    let dx = pt.x - anchorX;
+    let dy = pt.y - anchorY;
+    if (shiftKey) {
+      const size = Math.max(Math.abs(dx), Math.abs(dy));
+      dx = dx < 0 ? -size : size;
+      dy = dy < 0 ? -size : size;
+    }
+    const x = Math.min(anchorX, anchorX + dx);
+    const y = Math.min(anchorY, anchorY + dy);
+    const w = Math.max(6, Math.abs(dx));
+    const h = Math.max(6, Math.abs(dy));
+    return {
+      ...orig,
+      x: roundNum(x, 0),
+      y: roundNum(y, 0),
+      w: roundNum(w, 0),
+      h: roundNum(h, 0),
+    };
+  }
+
+  if (orig.type === 'path') {
+    const b = getShapeBounds(orig);
+    if (b.w < 1 && b.h < 1) return orig;
+    const anchorX = handle.includes('w') ? b.x + b.w : b.x;
+    const anchorY = handle.includes('n') ? b.y + b.h : b.y;
+    const origW = Math.max(1, b.w);
+    const origH = Math.max(1, b.h);
+    let sx = Math.abs(pt.x - anchorX) / origW;
+    let sy = Math.abs(pt.y - anchorY) / origH;
+    sx = Math.max(0.1, sx);
+    sy = Math.max(0.1, sy);
+    if (shiftKey) {
+      const uni = Math.max(sx, sy);
+      sx = uni;
+      sy = uni;
+    }
+    const signX = pt.x < anchorX ? -1 : 1;
+    const signY = pt.y < anchorY ? -1 : 1;
+    const origSignX = handle.includes('w') ? -1 : 1;
+    const origSignY = handle.includes('n') ? -1 : 1;
+    return {
+      ...orig,
+      points: orig.points.map(([px, py]) => [
+        roundNum(anchorX + (px - anchorX) * sx * (signX * origSignX), 0),
+        roundNum(anchorY + (py - anchorY) * sy * (signY * origSignY), 0),
+      ]),
+    };
+  }
+
+  return orig;
+}
+
+export function alignShapeToCanvas(shape, mode, width, height) {
+  const b = getShapeBounds(shape);
+  let dx = 0;
+  let dy = 0;
+  switch (mode) {
+    case 'left':
+      dx = -b.x;
+      break;
+    case 'centerX':
+      dx = width / 2 - (b.x + b.w / 2);
+      break;
+    case 'right':
+      dx = width - (b.x + b.w);
+      break;
+    case 'top':
+      dy = -b.y;
+      break;
+    case 'centerY':
+      dy = height / 2 - (b.y + b.h / 2);
+      break;
+    case 'bottom':
+      dy = height - (b.y + b.h);
+      break;
+  }
+  return translateShape(shape, dx, dy);
 }
 
 function distToSegment(px, py, x1, y1, x2, y2) {

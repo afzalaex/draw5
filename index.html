@@ -26,7 +26,7 @@
         </div>
 
         <nav class="topbar-group tool-strip" aria-label="Drawing tools">
-          <button type="button" class="tool-btn" data-tool="select" title="Select &amp; move (V) · Duplicate (Ctrl/Cmd+D)" aria-label="Select tool">
+          <button type="button" class="tool-btn" data-tool="select" title="Select, move &amp; resize (V)" aria-label="Select tool">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
               <path d="M5 3l14 9-6.5 1.5L9 20z" />
             </svg>
@@ -46,17 +46,29 @@
             </svg>
             <span>Circle</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="rect" title="Rectangle (R)" aria-label="Rectangle tool">
+          <button type="button" class="tool-btn" data-tool="ellipse" title="Ellipse (E) · Shift to lock circle" aria-label="Ellipse tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <ellipse cx="12" cy="12" rx="9" ry="5.5" />
+            </svg>
+            <span>Ellipse</span>
+          </button>
+          <button type="button" class="tool-btn" data-tool="rect" title="Rectangle (R) · Shift for square" aria-label="Rectangle tool">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter">
               <rect x="4" y="5" width="16" height="14" />
             </svg>
             <span>Rect</span>
           </button>
-          <button type="button" class="tool-btn" data-tool="line" title="Line (L)" aria-label="Line tool">
+          <button type="button" class="tool-btn" data-tool="line" title="Line (L) · Shift to snap 45°" aria-label="Line tool">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
               <line x1="5" y1="19" x2="19" y2="5" />
             </svg>
             <span>Line</span>
+          </button>
+          <button type="button" class="tool-btn" data-tool="polygon" title="Polygon (G) · Click vertices, Enter or click start to close" aria-label="Polygon tool">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter">
+              <polygon points="12,3 21,9.5 17.5,20 6.5,20 3,9.5" />
+            </svg>
+            <span>Poly</span>
           </button>
           <span class="toolbar-sep" aria-hidden="true"></span>
           <button type="button" class="tool-btn" data-tool="interact" title="Interact with live sketch (I)" aria-label="Interact with sketch">
@@ -82,20 +94,43 @@
             <span>Auto</span>
           </label>
           <span class="toolbar-sep" aria-hidden="true"></span>
+          <button type="button" id="btn-toggle-inspector" class="action-btn" aria-pressed="true" title="Toggle canvas inspector &amp; layers">
+            Panel
+          </button>
           <button type="button" id="btn-toggle-svg" class="action-btn" aria-pressed="false" title="Toggle editable SVG panel">
             SVG
           </button>
-          <button type="button" id="btn-clear" class="action-btn" title="Clear canvas">
-            Clear
-          </button>
-          <span class="toolbar-sep" aria-hidden="true"></span>
-          <button type="button" id="btn-export-js" class="action-btn" title="Download sketch.js">
-            Export JS
-          </button>
-          <button type="button" id="btn-export-svg" class="action-btn" title="Download sketch.svg">
-            Export SVG
-          </button>
-          <span class="toolbar-sep" aria-hidden="true"></span>
+          <div class="dropdown-wrap">
+            <button type="button" id="btn-presets" class="action-btn" aria-expanded="false" aria-haspopup="menu" title="Load starter preset">
+              Presets
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M2.5 4.5L6 8l3.5-3.5" />
+              </svg>
+            </button>
+            <div id="menu-presets" class="dropdown-menu" role="menu" hidden></div>
+          </div>
+          <div class="dropdown-wrap">
+            <button type="button" id="btn-export" class="action-btn" aria-expanded="false" aria-haspopup="menu" title="Export sketch">
+              Export
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M2.5 4.5L6 8l3.5-3.5" />
+              </svg>
+            </button>
+            <div id="menu-export" class="dropdown-menu" role="menu" hidden>
+              <button type="button" id="btn-export-js" class="dropdown-item" role="menuitem">
+                <span>Export JS</span>
+                <span class="dropdown-hint">sketch.js</span>
+              </button>
+              <button type="button" id="btn-export-svg" class="dropdown-item" role="menuitem">
+                <span>Export SVG</span>
+                <span class="dropdown-hint">sketch.svg</span>
+              </button>
+              <button type="button" id="btn-export-png" class="dropdown-item" role="menuitem">
+                <span>Export PNG</span>
+                <span class="dropdown-hint">canvas</span>
+              </button>
+            </div>
+          </div>
           <button type="button" id="btn-theme" class="icon-btn icon-btn-bordered" title="Switch to light theme" aria-label="Toggle light or dark theme">
             <svg class="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
               <circle cx="12" cy="12" r="4" />
@@ -126,14 +161,16 @@
 
               <label class="weight-control" title="Stroke weight">
                 <span class="swatch-label">Weight</span>
-                <input type="range" id="stroke-weight" min="1" max="20" step="1" value="3" aria-label="Stroke weight slider" />
+                <input type="range" id="stroke-weight" min="1" max="24" step="1" value="3" aria-label="Stroke weight slider" />
                 <span id="stroke-weight-val" class="mono-val">3</span>
               </label>
 
-              <label class="swatch-control swatch-bg" title="Canvas background color">
-                <span class="swatch-label">BG</span>
-                <input type="color" id="bg-color" value="#000000" aria-label="Background color picker" />
-              </label>
+              <button type="button" id="btn-grid" class="mini-toggle" aria-pressed="false" title="Show grid overlay">
+                Grid
+              </button>
+              <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap drawing &amp; moves to grid">
+                Snap
+              </button>
             </div>
 
             <div class="style-group style-group-tight">
@@ -165,24 +202,157 @@
             </div>
           </div>
 
-          <div class="canvas-stage" id="canvas-stage">
-            <div class="custom-banner" id="custom-banner" hidden>
-              <span>Custom p5.js mode — drawing shapes is paused to protect your code.</span>
-              <div class="custom-banner-actions">
-                <button type="button" id="btn-banner-interact" class="banner-btn">Interact</button>
-                <button type="button" id="btn-banner-reset" class="banner-btn banner-btn-subtle">Reset to shapes</button>
-              </div>
-            </div>
+          <div class="canvas-body">
+            <aside class="inspector" id="inspector" aria-label="Canvas inspector and layers">
+              <div class="inspector-scroll">
+                <div class="inspector-section" id="inspector-canvas-section">
+                  <div class="inspector-head">
+                    <span>Canvas</span>
+                    <button type="button" id="btn-clear" class="text-btn" title="Clear all shapes">Clear</button>
+                  </div>
 
-            <div class="sketch-frame" id="sketch-frame">
-              <div id="runner-host" class="runner-host"></div>
-              <svg
-                id="draw-overlay"
-                class="draw-overlay"
-                viewBox="0 0 800 600"
-                preserveAspectRatio="xMidYMid meet"
-                aria-label="Drawing surface"
-              ></svg>
+                  <div class="field-grid-2">
+                    <label class="num-field">
+                      <span>W</span>
+                      <input type="number" id="canvas-w" min="50" max="4000" step="10" value="800" />
+                    </label>
+                    <label class="num-field">
+                      <span>H</span>
+                      <input type="number" id="canvas-h" min="50" max="4000" step="10" value="600" />
+                    </label>
+                  </div>
+
+                  <div class="size-chips" id="size-chips"></div>
+
+                  <div class="inspector-row">
+                    <span class="field-label">Background</span>
+                    <div class="color-readout">
+                      <input type="color" id="bg-color" value="#000000" aria-label="Background color picker" />
+                      <span id="bg-hex" class="mono-val">#000000</span>
+                    </div>
+                  </div>
+
+                  <div class="inspector-row">
+                    <span class="field-label">Grid step</span>
+                    <select id="grid-step" class="mini-select" aria-label="Grid step size">
+                      <option value="10">10 px</option>
+                      <option value="20" selected>20 px</option>
+                      <option value="40">40 px</option>
+                      <option value="50">50 px</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="inspector-section" id="inspector-shape-section" hidden>
+                  <div class="inspector-head">
+                    <span id="inspector-shape-title">Shape</span>
+                    <button type="button" id="btn-deselect" class="text-btn">Done</button>
+                  </div>
+
+                  <div class="field-grid-2" id="inspector-geom"></div>
+
+                  <div id="inspector-path-row" class="inspector-row" hidden>
+                    <label class="inline-check">
+                      <input type="checkbox" id="shape-closed" />
+                      <span>Closed</span>
+                    </label>
+                    <button type="button" id="btn-edit-vertices" class="mini-toggle">Edit pts</button>
+                  </div>
+
+                  <div id="inspector-fill-group" class="inspector-color-block">
+                    <div class="inspector-row">
+                      <label class="inline-check">
+                        <input type="checkbox" id="insp-fill-enabled" />
+                        <span>Fill</span>
+                      </label>
+                      <input type="color" id="insp-fill-color" value="#e0475b" aria-label="Selected fill color" />
+                    </div>
+                    <div class="opacity-row">
+                      <span>Alpha</span>
+                      <input type="range" id="insp-fill-alpha" min="0" max="100" step="1" value="100" aria-label="Fill opacity" />
+                      <span id="insp-fill-alpha-val" class="mono-val">100%</span>
+                    </div>
+                  </div>
+
+                  <div class="inspector-color-block">
+                    <div class="inspector-row">
+                      <label class="inline-check">
+                        <input type="checkbox" id="insp-stroke-enabled" />
+                        <span>Stroke</span>
+                      </label>
+                      <input type="color" id="insp-stroke-color" value="#ffffff" aria-label="Selected stroke color" />
+                    </div>
+                    <div class="opacity-row">
+                      <span>Weight</span>
+                      <input type="range" id="insp-stroke-weight" min="0" max="32" step="1" value="3" aria-label="Selected stroke weight" />
+                      <span id="insp-stroke-weight-val" class="mono-val">3</span>
+                    </div>
+                    <div class="opacity-row">
+                      <span>Alpha</span>
+                      <input type="range" id="insp-stroke-alpha" min="0" max="100" step="1" value="100" aria-label="Stroke opacity" />
+                      <span id="insp-stroke-alpha-val" class="mono-val">100%</span>
+                    </div>
+                  </div>
+
+                  <div class="inspector-sublabel">Align to canvas</div>
+                  <div class="align-strip">
+                    <button type="button" class="align-btn" data-align="left" title="Align left">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="2" width="1.5" height="12"/><rect x="4" y="4" width="9" height="3"/><rect x="4" y="9" width="6" height="3"/></svg>
+                    </button>
+                    <button type="button" class="align-btn" data-align="centerX" title="Align horizontal center">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="7.25" y="1" width="1.5" height="14"/><rect x="3" y="4" width="10" height="3"/><rect x="4.5" y="9" width="7" height="3"/></svg>
+                    </button>
+                    <button type="button" class="align-btn" data-align="right" title="Align right">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="13.5" y="2" width="1.5" height="12"/><rect x="3" y="4" width="9" height="3"/><rect x="6" y="9" width="6" height="3"/></svg>
+                    </button>
+                    <button type="button" class="align-btn" data-align="top" title="Align top">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="1" width="12" height="1.5"/><rect x="4" y="4" width="3" height="9"/><rect x="9" y="4" width="3" height="6"/></svg>
+                    </button>
+                    <button type="button" class="align-btn" data-align="centerY" title="Align vertical center">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="7.25" width="14" height="1.5"/><rect x="4" y="3" width="3" height="10"/><rect x="9" y="4.5" width="3" height="7"/></svg>
+                    </button>
+                    <button type="button" class="align-btn" data-align="bottom" title="Align bottom">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="13.5" width="12" height="1.5"/><rect x="4" y="3" width="3" height="9"/><rect x="9" y="6" width="3" height="6"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="action-grid-2">
+                    <button type="button" id="insp-forward" class="insp-btn" title="Bring forward (])">Forward</button>
+                    <button type="button" id="insp-backward" class="insp-btn" title="Send backward ([)">Backward</button>
+                    <button type="button" id="insp-dup" class="insp-btn" title="Duplicate (Ctrl/Cmd+D)">Duplicate</button>
+                    <button type="button" id="insp-del" class="insp-btn insp-btn-danger" title="Delete (Del)">Delete</button>
+                  </div>
+                </div>
+
+                <div class="inspector-section inspector-layers">
+                  <div class="inspector-head">
+                    <span>Layers</span>
+                    <span id="layer-count" class="mono-val">5</span>
+                  </div>
+                  <div id="layers-list" class="layers-list" role="listbox" aria-label="Shape layers"></div>
+                </div>
+              </div>
+            </aside>
+
+            <div class="canvas-stage" id="canvas-stage">
+              <div class="custom-banner" id="custom-banner" hidden>
+                <span>Custom p5.js mode — drawing shapes is paused to protect your code.</span>
+                <div class="custom-banner-actions">
+                  <button type="button" id="btn-banner-interact" class="banner-btn">Interact</button>
+                  <button type="button" id="btn-banner-reset" class="banner-btn banner-btn-subtle">Reset to shapes</button>
+                </div>
+              </div>
+
+              <div class="sketch-frame" id="sketch-frame">
+                <div id="runner-host" class="runner-host"></div>
+                <svg
+                  id="draw-overlay"
+                  class="draw-overlay"
+                  viewBox="0 0 800 600"
+                  preserveAspectRatio="xMidYMid meet"
+                  aria-label="Drawing surface"
+                ></svg>
+              </div>
             </div>
           </div>
 

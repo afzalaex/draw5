@@ -86,15 +86,30 @@ function buildSrcdoc(userCode, p5Url, runId) {
         send('error', { message: formatError(event.reason), line: null });
       });
 
-      window.__j5ketchSend = send;
-      window.__j5ketchCode = ${safeCodeLiteral};
+      window.addEventListener('message', function (event) {
+        var data = event.data;
+        if (!data || data.source !== 'draw5-host' || data.type !== 'request-png') return;
+        try {
+          var canvas = document.querySelector('#sketch-root canvas');
+          if (!canvas) {
+            send('png-error', { requestId: data.requestId, message: 'No canvas available to export.' });
+            return;
+          }
+          send('png-data', { requestId: data.requestId, dataUrl: canvas.toDataURL('image/png') });
+        } catch (err) {
+          send('png-error', { requestId: data.requestId, message: formatError(err) });
+        }
+      });
+
+      window.__draw5Send = send;
+      window.__draw5Code = ${safeCodeLiteral};
     })();
   </script>
   <script src="${safeP5Url}"></script>
   <script>
     (function () {
-      var send = window.__j5ketchSend || function () {};
-      var userCode = window.__j5ketchCode || '';
+      var send = window.__draw5Send || function () {};
+      var userCode = window.__draw5Code || '';
       if (typeof window.p5 !== 'function') {
         send('error', { message: 'Failed to load p5.js inside the sandbox.' });
         return;
@@ -128,16 +143,15 @@ function buildSrcdoc(userCode, p5Url, runId) {
       }
 
       var hookBridge = HOOKS.map(function (name) {
-        return 'if (typeof ' + name + ' === "function" && ' + name + ' !== __j5k_p[' + JSON.stringify(name) + ']) { __j5k_p[' + JSON.stringify(name) + '] = __j5k_wrap(' + name + ', ' + JSON.stringify(name) + ', __j5k_p); }';
+        return 'if (typeof ' + name + ' === "function" && ' + name + ' !== __d5_p[' + JSON.stringify(name) + ']) { __d5_p[' + JSON.stringify(name) + '] = __d5_wrap(' + name + ', ' + JSON.stringify(name) + ', __d5_p); }';
       }).join('\\n');
 
       var compiled;
       try {
-        // Compile user sketch into a scoped function bound to the p5 instance.
         compiled = new Function(
-          '__j5k_p',
-          '__j5k_wrap',
-          'with (__j5k_p) {\\n' + userCode + '\\n;\\n' + hookBridge + '\\n}'
+          '__d5_p',
+          '__d5_wrap',
+          'with (__d5_p) {\\n' + userCode + '\\n;\\n' + hookBridge + '\\n}'
         );
       } catch (err) {
         send('error', { message: (err && err.name ? err.name + ': ' : '') + (err && err.message ? err.message : String(err)) });
@@ -169,6 +183,8 @@ function buildSrcdoc(userCode, p5Url, runId) {
 export function createSketchRunner({ host, onReady, onError, onConsole }) {
   let activeIframe = null;
   let currentRunId = 0;
+  let pngReqSeq = 0;
+  const pendingPngs = new Map();
   const p5Url = resolveP5ScriptUrl();
 
   function handleMessage(event) {
@@ -182,14 +198,37 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
       onError?.({ message: data.message, line: data.line ?? null });
     } else if (data.type === 'console') {
       onConsole?.({ level: data.level, message: data.message });
+    } else if (data.type === 'png-data') {
+      const pending = pendingPngs.get(data.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingPngs.delete(data.requestId);
+        pending.resolve(data.dataUrl);
+      }
+    } else if (data.type === 'png-error') {
+      const pending = pendingPngs.get(data.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingPngs.delete(data.requestId);
+        pending.reject(new Error(data.message || 'PNG export failed.'));
+      }
     }
   }
 
   window.addEventListener('message', handleMessage);
 
+  function rejectAllPending(reason) {
+    for (const [id, pending] of pendingPngs.entries()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+      pendingPngs.delete(id);
+    }
+  }
+
   function run(code) {
     currentRunId += 1;
     const runId = currentRunId;
+    rejectAllPending('Sketch restarted before PNG export completed.');
 
     if (activeIframe) {
       activeIframe.remove();
@@ -206,13 +245,32 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     host.appendChild(iframe);
   }
 
+  function exportPng() {
+    if (!activeIframe || !activeIframe.contentWindow) {
+      return Promise.reject(new Error('No active sketch canvas.'));
+    }
+    const requestId = ++pngReqSeq;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingPngs.delete(requestId);
+        reject(new Error('PNG export timed out.'));
+      }, 2000);
+      pendingPngs.set(requestId, { resolve, reject, timer });
+      activeIframe.contentWindow.postMessage(
+        { source: 'draw5-host', type: 'request-png', requestId },
+        '*'
+      );
+    });
+  }
+
   function destroy() {
     window.removeEventListener('message', handleMessage);
+    rejectAllPending('Runner destroyed.');
     if (activeIframe) {
       activeIframe.remove();
       activeIframe = null;
     }
   }
 
-  return { run, destroy };
+  return { run, exportPng, destroy };
 }
