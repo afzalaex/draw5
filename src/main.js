@@ -529,7 +529,7 @@ function updateMeta() {
   if (state.mode === 'custom') {
     const disp = getDisplaySize();
     canvasMetaEl.textContent = `${roundNum(disp.width)} × ${roundNum(disp.height)} · p5.js`;
-    toolHintEl.textContent = 'Generative sketch · click canvas or Space to regenerate';
+    toolHintEl.textContent = 'Generative sketch · edit code or click Run';
     btnDuplicate.disabled = true;
     btnDelete.disabled = true;
     return;
