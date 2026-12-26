@@ -141,7 +141,6 @@ const TOOL_HINTS = {
   ellipse: 'Drag to draw an ellipse · Shift to lock circle',
   rect: 'Drag to draw a rectangle · Shift for square',
   line: 'Drag to draw a line · Shift to snap 45°',
-  interact: 'Pointer events pass through to the live p5.js sketch',
 };
 
 // ── DOM References ───────────────────────────────────────────────
@@ -189,6 +188,9 @@ const btnDelete = document.getElementById('btn-delete');
 
 // Inspector
 const inspectorEl = document.getElementById('inspector');
+const inspectorBackdropEl = document.getElementById('inspector-backdrop');
+const btnToggleInspector = document.getElementById('btn-toggle-inspector');
+const inspectorCloseBtn = document.getElementById('inspector-close-btn');
 const inspectorCanvasSection = document.getElementById('inspector-canvas-section');
 const inspectorShapeSection = document.getElementById('inspector-shape-section');
 const canvasWInput = document.getElementById('canvas-w');
@@ -349,7 +351,7 @@ const state = {
   selectedIds: [],
   vertexEditMode: false,
   autoRun: true,
-  inspectorOpen: window.innerWidth >= 1024,
+  inspectorOpen: window.innerWidth > 960,
   svgOpen: initial.mode !== 'custom',
   showGrid: false,
   snapToGrid: false,
@@ -482,7 +484,7 @@ function setSyncStatus() {
 
 function updateOverlayClass() {
   overlayEl.classList.remove('mode-select', 'mode-grab', 'mode-grabbing', 'mode-interact', 'mode-locked');
-  if (state.mode === 'custom' || state.tool === 'interact') {
+  if (state.mode === 'custom') {
     overlayEl.classList.add('mode-interact');
   } else if (state.drag?.kind === 'move') {
     overlayEl.classList.add('mode-grabbing');
@@ -586,8 +588,11 @@ function updateFrameDimensions() {
 function fitSketchFrame() {
   const { width: w, height: h } = getDisplaySize();
   const rect = canvasStageEl.getBoundingClientRect();
-  const availW = Math.max(120, rect.width - 36);
-  const availH = Math.max(120, rect.height - 36);
+  const cs = window.getComputedStyle(canvasStageEl);
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  const availW = Math.max(80, rect.width - padX);
+  const availH = Math.max(80, rect.height - padY);
   const scale = Math.min(availW / w, availH / h);
   sketchFrameEl.style.width = `${Math.floor(w * scale)}px`;
   sketchFrameEl.style.height = `${Math.floor(h * scale)}px`;
@@ -626,8 +631,31 @@ function flashCustomBanner() {}
 
 // ── Inspector & Layers Sync ──────────────────────────────────────
 function syncInspectorVisibility() {
+  const isNarrow = window.innerWidth <= 960;
   inspectorEl.hidden = !state.inspectorOpen;
+  if (btnToggleInspector) {
+    btnToggleInspector.setAttribute('aria-expanded', String(state.inspectorOpen));
+    btnToggleInspector.setAttribute('aria-pressed', String(state.inspectorOpen));
+  }
+  if (inspectorBackdropEl) {
+    inspectorBackdropEl.hidden = !(state.inspectorOpen && isNarrow);
+  }
   fitSketchFrame();
+}
+
+function setInspectorOpen(open) {
+  state.inspectorOpen = Boolean(open);
+  syncInspectorVisibility();
+}
+
+if (btnToggleInspector) {
+  btnToggleInspector.addEventListener('click', () => setInspectorOpen(!state.inspectorOpen));
+}
+if (inspectorCloseBtn) {
+  inspectorCloseBtn.addEventListener('click', () => setInspectorOpen(false));
+}
+if (inspectorBackdropEl) {
+  inspectorBackdropEl.addEventListener('click', () => setInspectorOpen(false));
 }
 
 function syncStyleControlsFromSelection() {
@@ -1027,7 +1055,7 @@ function getOverlayStrokeScale() {
 }
 
 function findUserGuideAt(clientX, clientY, tolerancePx = 10) {
-  if (!state.showGuides || state.mode === 'custom' || state.tool === 'interact') return null;
+  if (!state.showGuides || state.mode === 'custom') return null;
   if (state.userGuides.length === 0) return null;
   const { rect, w, h, scale, offsetX, offsetY } = getOverlayViewportMapping();
   if (rect.width <= 0 || rect.height <= 0) return null;
@@ -2100,7 +2128,7 @@ function onGuideWindowUp(event) {
 }
 
 overlayEl.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || state.tool === 'interact' || state.mode === 'custom') return;
+  if (event.button !== 0 || state.mode === 'custom') return;
 
   // Direct handle hit check (vertex or resize handle take priority over guides)
   const vertexAttr = event.target?.getAttribute?.('data-vertex-index');
@@ -2145,7 +2173,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
     return Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14;
   })();
 
-  // User guide hit check (coordinate-based so it works reliably from any tool except Interact)
+  // User guide hit check (coordinate-based so it works reliably from any tool)
   if (!closingPenDraft) {
     const attrId = event.target?.getAttribute?.('data-guide-id');
     const hitGuide =
@@ -2826,6 +2854,9 @@ function renderGenStyleButtons() {
 
 function openGenModal() {
   if (state.mode !== 'model' || state.model.shapes.length === 0) return;
+  if (window.innerWidth <= 960 && state.inspectorOpen) {
+    setInspectorOpen(false);
+  }
   renderGenStyleButtons();
   genIntensityValEl.textContent = `${genIntensityEl.value}%`;
   genPaletteShiftValEl.textContent = `${genPaletteShiftEl.value}%`;
@@ -3236,6 +3267,10 @@ window.addEventListener('keydown', (event) => {
       closeP5Modal();
       return;
     }
+    if (window.innerWidth <= 960 && state.inspectorOpen) {
+      setInspectorOpen(false);
+      return;
+    }
   }
 
   if (isTypingTarget(event.target)) return;
@@ -3323,9 +3358,6 @@ window.addEventListener('keydown', (event) => {
       break;
     case 'l':
       setTool('line');
-      break;
-    case 'i':
-      setTool('interact');
       break;
     case '[':
       if (state.selectedIds.length > 0) reorderSelected(-1);
@@ -3415,8 +3447,8 @@ window.addEventListener('resize', () => {
   const isNarrow = window.innerWidth <= 960;
   if (isNarrow !== lastNarrowState) {
     state.inspectorOpen = !isNarrow;
-    syncInspectorVisibility();
   }
+  syncInspectorVisibility();
   lastNarrowState = isNarrow;
   if (window.innerWidth <= 860) {
     workspaceEl.style.gridTemplateColumns = '';

@@ -4,32 +4,32 @@ export const GENERATIVE_STYLES = [
   {
     id: 'remix',
     label: 'Remix',
-    desc: 'Keep your composition with live jitter, echoes, and color shifts.',
+    desc: 'Shift each drawn shape in position, rotation, scale, and color.',
   },
   {
     id: 'mosaic',
     label: 'Grid Mosaic',
-    desc: 'Rebuild your palette and bounds into a subdivided geometric grid.',
+    desc: 'Slice each drawn shape within its own bounds into tiled cells.',
   },
   {
-    id: 'echo',
-    label: 'Echo Trails',
-    desc: 'Layer scaled, rotated, fading copies behind every drawn mark.',
+    id: 'curves',
+    label: 'Curves',
+    desc: 'Bend each drawn shape into smooth cubic Bezier curves.',
   },
   {
     id: 'radial',
     label: 'Radial Orbit',
-    desc: 'Twist your palette and shapes into concentric radial rings.',
+    desc: 'Move and rotate your existing shapes into a radial ring layout.',
   },
   {
     id: 'scatter',
     label: 'Scatter Field',
-    desc: 'Stamp scaled variations of your shapes across the canvas.',
+    desc: 'Redistribute, rotate, and scale your existing shapes across canvas.',
   },
   {
     id: 'flow',
     label: 'Flow Field',
-    desc: 'Stream noise ribbons in your palette guided by your shapes.',
+    desc: 'Steer and bend your existing shapes along a noise vector field.',
   },
 ];
 
@@ -139,17 +139,19 @@ function sharedHelpersBlock() {
 
 function shiftCol(src, alphaOverride) {
   const base = src || PALETTE[0];
-  const spread = PALETTE_SHIFT * 75;
-  const r = constrain(base[0] + random(-spread, spread), 0, 255);
-  const g = constrain(base[1] + random(-spread, spread), 0, 255);
-  const b = constrain(base[2] + random(-spread, spread), 0, 255);
+  const spread = PALETTE_SHIFT * 72;
+  const luma = spread > 0 ? random(-spread * 0.45, spread * 0.45) : 0;
+  const tint = spread * 0.3;
+  const r = constrain(base[0] + luma + (tint > 0 ? random(-tint, tint) : 0), 0, 255);
+  const g = constrain(base[1] + luma + (tint > 0 ? random(-tint, tint) : 0), 0, 255);
+  const b = constrain(base[2] + luma + (tint > 0 ? random(-tint, tint) : 0), 0, 255);
   const baseA = base.length >= 4 ? base[3] : 255;
   const a = alphaOverride === null || alphaOverride === undefined ? baseA : alphaOverride;
   return color(r, g, b, constrain(a, 0, 255));
 }
 
-function applyPaint(item, strokeScale, alphaOverride, fillOverride, strokeOnly) {
-  if (item.type === "line" || strokeOnly) {
+function applyPaint(item, strokeScale, alphaOverride, fillOverride) {
+  if (item.type === "line") {
     noFill();
     const sc = fillOverride || item.stroke || item.fill || PALETTE[0];
     stroke(shiftCol(sc, alphaOverride));
@@ -187,253 +189,382 @@ function drawUnitCentered(item, cx, cy) {
     }
     endShape(item.closed ? CLOSE : undefined);
   }
+}
+
+function sampleShapeContour(item) {
+  const pts = [];
+  if (item.type === "rect") {
+    const x0 = item.x;
+    const y0 = item.y;
+    const x1 = item.x + item.w;
+    const y1 = item.y + item.h;
+    const segsX = max(4, round(item.w / 14));
+    const segsY = max(4, round(item.h / 14));
+    for (let i = 0; i < segsX; i++) pts.push([lerp(x0, x1, i / segsX), y0]);
+    for (let i = 0; i < segsY; i++) pts.push([x1, lerp(y0, y1, i / segsY)]);
+    for (let i = 0; i < segsX; i++) pts.push([lerp(x1, x0, i / segsX), y1]);
+    for (let i = 0; i < segsY; i++) pts.push([x0, lerp(y1, y0, i / segsY)]);
+    return { pts, closed: true };
+  }
+  if (item.type === "circle" || item.type === "ellipse") {
+    const rx = (item.type === "circle" ? item.d : item.w) * 0.5;
+    const ry = (item.type === "circle" ? item.d : item.h) * 0.5;
+    const steps = max(24, round(max(rx, ry) * 0.75));
+    for (let i = 0; i < steps; i++) {
+      const a = (TWO_PI * i) / steps;
+      pts.push([item.x + cos(a) * rx, item.y + sin(a) * ry]);
+    }
+    return { pts, closed: true };
+  }
+  if (item.type === "line") {
+    const segs = max(8, round(sqrt(pow(item.x2 - item.x1, 2) + pow(item.y2 - item.y1, 2)) / 14));
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      pts.push([lerp(item.x1, item.x2, t), lerp(item.y1, item.y2, t)]);
+    }
+    return { pts, closed: false };
+  }
+  if (item.type === "path" && item.points && item.points.length >= 2) {
+    const src = item.points;
+    const count = item.closed ? src.length : src.length - 1;
+    for (let i = 0; i < count; i++) {
+      const a = src[i];
+      const b = src[(i + 1) % src.length];
+      const segLen = sqrt(pow(b[0] - a[0], 2) + pow(b[1] - a[1], 2));
+      const segs = max(1, round(segLen / 16));
+      for (let s = 0; s < segs; s++) {
+        pts.push([lerp(a[0], b[0], s / segs), lerp(a[1], b[1], s / segs)]);
+      }
+    }
+    if (!item.closed) pts.push([src[src.length - 1][0], src[src.length - 1][1]]);
+    return { pts, closed: Boolean(item.closed) };
+  }
+  return { pts: [], closed: false };
 }`;
 }
 
 function buildRemixBody(animate) {
-  const motionExpr = animate ? 'sin(phase + i * 0.85)' : '0';
-  const motionCos = animate ? 'cos(phase * 0.9 + i * 0.65)' : '0';
+  const driftWaveX = animate ? 'sin(phase + i * 0.85) * 18 * INTENSITY' : '0';
+  const driftWaveY = animate ? 'cos(phase * 0.9 + i * 0.65) * 18 * INTENSITY' : '0';
+  const rotWave = animate ? 'sin(phase * 0.7 + i * 0.55) * 0.14 * INTENSITY' : '0';
   return `function renderArt(phase) {
   randomSeed(seed);
-  noiseSeed(seed);
   background(BG[0], BG[1], BG[2]);
   strokeCap(ROUND);
   strokeJoin(ROUND);
 
-  if (SHAPES.length === 0) return;
-  const echoCount = floor(lerp(1, 4, INTENSITY));
-  const posJitter = lerp(4, 58, INTENSITY);
-  const rotJitter = lerp(0.02, 0.38, INTENSITY);
-  const scaleJitter = lerp(0.03, 0.24, INTENSITY);
+  // Transform every existing shape 1-to-1 (zero extra elements added)
+  const posJitter = lerp(0, 68, INTENSITY);
+  const rotJitter = lerp(0, 0.55, INTENSITY);
+  const scaleJitter = lerp(0, 0.34, INTENSITY);
 
-  // Ghost echo passes behind the original layout
-  for (let pass = echoCount; pass >= 1; pass--) {
-    const ratio = pass / echoCount;
-    for (let i = 0; i < SHAPES.length; i++) {
-      const item = SHAPES[i];
-      const ctr = shapeCenter(item);
-      const driftX = random(-posJitter, posJitter) * ratio + ${motionExpr} * INTENSITY * 14 * ratio;
-      const driftY = random(-posJitter, posJitter) * ratio + ${motionCos} * INTENSITY * 14 * ratio;
-      const turn = random(-rotJitter, rotJitter) * ratio;
-      const sc = 1 + random(-scaleJitter, scaleJitter) * ratio;
-      const echoColor = random() < 0.35 ? random(PALETTE) : (item.fill || item.stroke);
-
-      push();
-      translate(ctr[0] + driftX, ctr[1] + driftY);
-      rotate(turn);
-      scale(sc);
-      applyPaint(item, 0.85, lerp(95, 28, ratio), echoColor, pass % 2 === 1 && INTENSITY > 0.3);
-      drawUnitCentered(item, ctr[0], ctr[1]);
-      pop();
-    }
-  }
-
-  // Primary remixed pass keeping drawn structure recognizable
   for (let i = 0; i < SHAPES.length; i++) {
     const item = SHAPES[i];
     const ctr = shapeCenter(item);
-    const driftX = random(-posJitter * 0.25, posJitter * 0.25) + ${motionExpr} * INTENSITY * 6;
-    const driftY = random(-posJitter * 0.25, posJitter * 0.25) + ${motionCos} * INTENSITY * 6;
-    const turn = random(-rotJitter * 0.3, rotJitter * 0.3) + ${motionExpr} * INTENSITY * 0.05;
-    const sc = 1 + random(-scaleJitter * 0.35, scaleJitter * 0.35);
-    const mainCol = PALETTE_SHIFT > 0.5 && random() < PALETTE_SHIFT * 0.45 ? random(PALETTE) : null;
+    const dx = random(-posJitter, posJitter) + ${driftWaveX};
+    const dy = random(-posJitter, posJitter) + ${driftWaveY};
+    const turn = random(-rotJitter, rotJitter) + ${rotWave};
+    const sc = max(0.3, 1 + random(-scaleJitter, scaleJitter));
+    const swapCol =
+      PALETTE_SHIFT > 0.45 && random() < (PALETTE_SHIFT - 0.35) * 0.8
+        ? random(PALETTE)
+        : null;
 
     push();
-    translate(ctr[0] + driftX, ctr[1] + driftY);
+    translate(ctr[0] + dx, ctr[1] + dy);
     rotate(turn);
     scale(sc);
-    applyPaint(item, 1, null, mainCol, false);
+    applyPaint(item, 1 / max(0.5, sc), null, swapCol);
     drawUnitCentered(item, ctr[0], ctr[1]);
     pop();
-  }
-
-  // Fine accent dust derived from your palette
-  const dustCount = floor(lerp(20, 140, INTENSITY));
-  noStroke();
-  for (let d = 0; d < dustCount; d++) {
-    const pick = random(PALETTE);
-    fill(shiftCol(pick, random(45, 165)));
-    const sz = random(2, 5 + INTENSITY * 6);
-    circle(random(CANVAS_W), random(CANVAS_H), sz);
   }
 }`;
 }
 
 function buildMosaicBody(animate) {
-  const pulse = animate ? '0.78 + 0.22 * sin(phase * 1.4 + cellIdx * 0.55)' : '1';
-  return `function renderArt(phase) {
+  const pulse = animate ? '0.84 + 0.16 * sin(phase * 1.3 + tileIdx * 0.6)' : '1';
+  return `function splitRectTiles(x, y, w, h, depth, maxDepth, out) {
+  const minSide = min(w, h);
+  if (depth >= maxDepth || minSide < 26 || (depth > 0 && random() > 0.45 + INTENSITY * 0.42)) {
+    out.push([x, y, w, h]);
+    return;
+  }
+  const splitVert = w > h * 1.15 ? true : h > w * 1.15 ? false : random() < 0.5;
+  const frac = random() < 0.55 ? 0.5 : random(0.3, 0.7);
+  if (splitVert) {
+    const w1 = w * frac;
+    splitRectTiles(x, y, w1, h, depth + 1, maxDepth, out);
+    splitRectTiles(x + w1, y, w - w1, h, depth + 1, maxDepth, out);
+  } else {
+    const h1 = h * frac;
+    splitRectTiles(x, y, w, h1, depth + 1, maxDepth, out);
+    splitRectTiles(x, y + h1, w, h - h1, depth + 1, maxDepth, out);
+  }
+}
+
+function renderArt(phase) {
   randomSeed(seed);
   background(BG[0], BG[1], BG[2]);
-  noStroke();
+  strokeCap(ROUND);
+  strokeJoin(ROUND);
 
-  const useFull = BOUNDS.w > CANVAS_W * 0.78 && BOUNDS.h > CANVAS_H * 0.78;
-  const artX = useFull ? CANVAS_W * 0.08 : BOUNDS.x;
-  const artY = useFull ? CANVAS_H * 0.08 : BOUNDS.y;
-  const artW = useFull ? CANVAS_W * 0.84 : max(120, BOUNDS.w);
-  const artH = useFull ? CANVAS_H * 0.84 : max(120, BOUNDS.h);
-
-  const rows = max(2, round(lerp(3, 12, INTENSITY)));
-  const cellH = artH / rows;
+  // Partition each existing shape strictly inside its own bounds
+  const maxDepth = INTENSITY <= 0.06 ? 0 : INTENSITY < 0.38 ? 1 : INTENSITY < 0.72 ? 2 : 3;
   const gap = round(lerp(0, 6, INTENSITY));
-  const hasRound = SHAPES.some((s) => s.type === "circle" || s.type === "ellipse");
-  const patterns = [
-    [2, 1, 1],
-    [1, 2, 1],
-    [1, 1, 2],
-    [1, 1, 1, 1],
-    [3, 1],
-    [1, 3],
-  ];
+  let tileIdx = 0;
 
-  let cellIdx = 0;
-  for (let row = 0; row < rows; row++) {
-    const pat = random(patterns);
-    const total = pat.reduce((acc, v) => acc + v, 0);
-    let cx = artX;
-    const cy = artY + row * cellH;
-
-    for (let i = 0; i < pat.length; i++) {
-      const cw = (pat[i] / total) * artW;
-      const base = random(PALETTE);
-      const col = shiftCol(base, 255);
-      const energy = ${pulse};
-      fill(red(col) * energy, green(col) * energy, blue(col) * energy);
-
-      const gx = cx + gap * 0.5;
-      const gy = cy + gap * 0.5;
-      const gw = max(2, cw - gap);
-      const gh = max(2, cellH - gap);
-
-      if (hasRound && random() < 0.22 + INTENSITY * 0.22) {
-        ellipse(gx + gw * 0.5, gy + gh * 0.5, gw, gh);
-      } else {
+  for (let i = 0; i < SHAPES.length; i++) {
+    const item = SHAPES[i];
+    if (item.type === "rect") {
+      const tiles = [];
+      splitRectTiles(item.x, item.y, item.w, item.h, 0, maxDepth, tiles);
+      for (let t = 0; t < tiles.length; t++) {
+        const [tx, ty, tw, th] = tiles[t];
+        const energy = ${pulse};
+        if (item.fill) {
+          const src =
+            PALETTE_SHIFT > 0.5 && tiles.length > 1 && random() < (PALETTE_SHIFT - 0.4) * 0.6
+              ? random(PALETTE)
+              : item.fill;
+          const col = shiftCol(src, item.fill.length >= 4 ? item.fill[3] : 255);
+          fill(red(col) * energy, green(col) * energy, blue(col) * energy, alpha(col));
+        } else {
+          noFill();
+        }
+        if (item.stroke) {
+          stroke(shiftCol(item.stroke, item.stroke.length >= 4 ? item.stroke[3] : 255));
+          strokeWeight(max(0.75, item.sw || 1));
+        } else {
+          noStroke();
+        }
+        const gx = tx + gap * 0.5;
+        const gy = ty + gap * 0.5;
+        const gw = max(2, tw - gap);
+        const gh = max(2, th - gap);
         rect(gx, gy, gw, gh);
+        tileIdx++;
       }
-
-      if (INTENSITY > 0.35 && random() < INTENSITY * 0.3) {
-        fill(shiftCol(random(PALETTE), 220));
-        const dot = min(gw, gh) * random(0.24, 0.52);
-        circle(gx + gw * 0.5, gy + gh * 0.5, dot);
-      }
-
-      cx += cw;
-      cellIdx++;
+      continue;
     }
+
+    if (item.type === "circle" || item.type === "ellipse") {
+      const rw = item.type === "circle" ? item.d : item.w;
+      const rh = item.type === "circle" ? item.d : item.h;
+      const slices = INTENSITY <= 0.06 ? 1 : max(2, round(lerp(2, 6, INTENSITY)));
+      if (slices === 1) {
+        push();
+        translate(item.x, item.y);
+        applyPaint(item, 1, null, null);
+        ellipse(0, 0, rw, rh);
+        pop();
+        tileIdx++;
+        continue;
+      }
+      const rot0 = random(TWO_PI);
+      const step = TWO_PI / slices;
+      const gapAng = lerp(0, 0.14, INTENSITY);
+      for (let s = 0; s < slices; s++) {
+        const energy = ${pulse};
+        if (item.fill) {
+          const src =
+            PALETTE_SHIFT > 0.5 && random() < (PALETTE_SHIFT - 0.4) * 0.6
+              ? random(PALETTE)
+              : item.fill;
+          const col = shiftCol(src, item.fill.length >= 4 ? item.fill[3] : 255);
+          fill(red(col) * energy, green(col) * energy, blue(col) * energy, alpha(col));
+        } else {
+          noFill();
+        }
+        if (item.stroke) {
+          stroke(shiftCol(item.stroke, item.stroke.length >= 4 ? item.stroke[3] : 255));
+          strokeWeight(max(0.75, item.sw || 1));
+        } else {
+          noStroke();
+        }
+        const a1 = rot0 + s * step + gapAng * 0.5;
+        const a2 = rot0 + (s + 1) * step - gapAng * 0.5;
+        if (a2 > a1) arc(item.x, item.y, rw, rh, a1, a2, PIE);
+        tileIdx++;
+      }
+      continue;
+    }
+
+    const ctr = shapeCenter(item);
+    push();
+    translate(ctr[0], ctr[1]);
+    applyPaint(item, 1, null, null);
+    drawUnitCentered(item, ctr[0], ctr[1]);
+    pop();
+    tileIdx++;
   }
 }`;
 }
 
-function buildEchoBody(animate) {
-  const wave = animate ? 'sin(phase + k * 0.32)' : '0';
+function buildCurvesBody(animate) {
+  const waveA = animate ? 'sin(phase * 1.1 + i * 0.9 + e * 1.35)' : '0';
+  const waveB = animate ? 'cos(phase * 0.95 + i * 0.7 + e * 1.65)' : '0';
+  const waveL = animate ? 'sin(phase + i * 0.8 + j * 1.15)' : '0';
+  const waveLine = animate ? 'sin(phase * 1.1 + i * 0.9)' : '0';
   return `function renderArt(phase) {
   randomSeed(seed);
   background(BG[0], BG[1], BG[2]);
   strokeCap(ROUND);
   strokeJoin(ROUND);
 
-  if (SHAPES.length === 0) return;
-  const layers = max(3, round(lerp(4, 18, INTENSITY)));
-  const stepX = lerp(4, 24, INTENSITY) * (random() < 0.5 ? -1 : 1);
-  const stepY = lerp(3, 18, INTENSITY) * (random() < 0.5 ? -1 : 1);
-  const rotStep = lerp(0.01, 0.08, INTENSITY) * (random() < 0.5 ? -1 : 1);
-  const scaleStep = lerp(0.015, 0.055, INTENSITY);
-
+  // Convert every existing shape directly into smooth cubic Bezier curves (1-to-1)
   for (let i = 0; i < SHAPES.length; i++) {
     const item = SHAPES[i];
-    const ctr = shapeCenter(item);
-    const dirX = stepX + random(-4, 4);
-    const dirY = stepY + random(-4, 4);
+    const swapCol =
+      PALETTE_SHIFT > 0.5 && random() < (PALETTE_SHIFT - 0.4) * 0.7
+        ? random(PALETTE)
+        : null;
+    applyPaint(item, 1, null, swapCol);
 
-    for (let k = layers; k >= 0; k--) {
-      const t = k / layers;
-      const ox = dirX * k + ${wave} * INTENSITY * 12 * t;
-      const oy = dirY * k + ${wave} * INTENSITY * 8 * t;
-      const turn = rotStep * k + ${wave} * INTENSITY * 0.06;
-      const sc = max(0.25, 1 + scaleStep * k * 0.65);
-      const alpha = k === 0 ? 255 : lerp(200, 26, t);
-      const pick = k === 0 ? null : (PALETTE_SHIFT > 0.25 && k % 2 === 0 ? random(PALETTE) : (item.fill || item.stroke));
+    if (item.type === "rect") {
+      const x0 = item.x;
+      const y0 = item.y;
+      const x1 = item.x + item.w;
+      const y1 = item.y + item.h;
+      const corners = [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ];
+      const pullMax = min(item.w, item.h) * lerp(0, 0.56, INTENSITY);
+      // Slight gentle inward/outward corner pull keeps blobs sculptural without leaving bounds wildly
+      const cornerDrift = min(item.w, item.h) * lerp(0, 0.08, INTENSITY);
+      const pts = [];
+      for (let c = 0; c < 4; c++) {
+        pts.push([
+          corners[c][0] + random(-cornerDrift, cornerDrift),
+          corners[c][1] + random(-cornerDrift, cornerDrift),
+        ]);
+      }
 
-      push();
-      translate(ctr[0] + ox, ctr[1] + oy);
-      rotate(turn);
-      scale(sc);
-      applyPaint(item, lerp(1, 0.7, t), alpha, pick, k > 0 && k % 2 === 1);
-      drawUnitCentered(item, ctr[0], ctr[1]);
-      pop();
+      beginShape();
+      vertex(pts[0][0], pts[0][1]);
+      for (let e = 0; e < 4; e++) {
+        const a = pts[e];
+        const b = pts[(e + 1) % 4];
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len = max(1, sqrt(dx * dx + dy * dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        const bow1 = (random(-1, 1) + ${waveA} * 0.45) * pullMax;
+        const bow2 = (random(-1, 1) + ${waveB} * 0.45) * pullMax;
+        const cp1x = lerp(a[0], b[0], 0.333) + nx * bow1;
+        const cp1y = lerp(a[1], b[1], 0.333) + ny * bow1;
+        const cp2x = lerp(a[0], b[0], 0.667) + nx * bow2;
+        const cp2y = lerp(a[1], b[1], 0.667) + ny * bow2;
+        bezierVertex(cp1x, cp1y, cp2x, cp2y, b[0], b[1]);
+      }
+      endShape(CLOSE);
+      continue;
+    }
+
+    if (item.type === "circle" || item.type === "ellipse") {
+      const rx = (item.type === "circle" ? item.d : item.w) * 0.5;
+      const ry = (item.type === "circle" ? item.d : item.h) * 0.5;
+      const count = 6;
+      const baseK = (4 / 3) * tan(PI / (2 * count));
+      const anchors = [];
+      for (let j = 0; j < count; j++) {
+        const ang = (TWO_PI * j) / count;
+        const radScale = 1 + (random(-0.32, 0.32) + ${waveL} * 0.14) * INTENSITY;
+        const hScale = baseK * (1 + random(-0.42, 0.42) * INTENSITY);
+        const ax = item.x + cos(ang) * rx * radScale;
+        const ay = item.y + sin(ang) * ry * radScale;
+        const tx = -sin(ang) * rx * radScale * hScale;
+        const ty = cos(ang) * ry * radScale * hScale;
+        anchors.push({ ax, ay, tx, ty });
+      }
+      beginShape();
+      vertex(anchors[0].ax, anchors[0].ay);
+      for (let j = 0; j < count; j++) {
+        const cur = anchors[j];
+        const nxt = anchors[(j + 1) % count];
+        bezierVertex(
+          cur.ax + cur.tx,
+          cur.ay + cur.ty,
+          nxt.ax - nxt.tx,
+          nxt.ay - nxt.ty,
+          nxt.ax,
+          nxt.ay
+        );
+      }
+      endShape(CLOSE);
+      continue;
+    }
+
+    if (item.type === "line") {
+      const dx = item.x2 - item.x1;
+      const dy = item.y2 - item.y1;
+      const len = max(1, sqrt(dx * dx + dy * dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      const pull = len * lerp(0, 0.42, INTENSITY);
+      const sMode = random() < 0.6 ? -1 : 1;
+      const b1 = (random(0.25, 1) * (random() < 0.5 ? -1 : 1) + ${waveLine} * 0.35) * pull;
+      const b2 = b1 * sMode * random(0.65, 1.15);
+      bezier(
+        item.x1,
+        item.y1,
+        lerp(item.x1, item.x2, 0.333) + nx * b1,
+        lerp(item.y1, item.y2, 0.333) + ny * b1,
+        lerp(item.x1, item.x2, 0.667) + nx * b2,
+        lerp(item.y1, item.y2, 0.667) + ny * b2,
+        item.x2,
+        item.y2
+      );
+      continue;
+    }
+
+    if (item.type === "path" && item.points && item.points.length >= 2) {
+      const src = item.points;
+      const n = src.length;
+      const segCount = item.closed ? n : n - 1;
+      const tension = lerp(0, 0.28, INTENSITY);
+      beginShape();
+      vertex(src[0][0], src[0][1]);
+      for (let e = 0; e < segCount; e++) {
+        const prev = item.closed ? src[(e - 1 + n) % n] : src[max(0, e - 1)];
+        const a = src[e];
+        const b = src[(e + 1) % n];
+        const next = item.closed ? src[(e + 2) % n] : src[min(n - 1, e + 2)];
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len = max(1, sqrt(dx * dx + dy * dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        const pull = len * lerp(0, 0.24, INTENSITY);
+
+        // Smoothly blend straight 1/3..2/3 handles into Catmull-Rom cubic Bezier tangents
+        const sm1x = a[0] + (b[0] - prev[0]) * tension;
+        const sm1y = a[1] + (b[1] - prev[1]) * tension;
+        const sm2x = b[0] - (next[0] - a[0]) * tension;
+        const sm2y = b[1] - (next[1] - a[1]) * tension;
+
+        const lin1x = lerp(a[0], b[0], 0.333);
+        const lin1y = lerp(a[1], b[1], 0.333);
+        const lin2x = lerp(a[0], b[0], 0.667);
+        const lin2y = lerp(a[1], b[1], 0.667);
+
+        const cp1x = lerp(lin1x, sm1x, INTENSITY) + nx * (random(-1, 1) + ${waveA} * 0.3) * pull;
+        const cp1y = lerp(lin1y, sm1y, INTENSITY) + ny * (random(-1, 1) + ${waveA} * 0.3) * pull;
+        const cp2x = lerp(lin2x, sm2x, INTENSITY) + nx * (random(-1, 1) + ${waveB} * 0.3) * pull;
+        const cp2y = lerp(lin2y, sm2y, INTENSITY) + ny * (random(-1, 1) + ${waveB} * 0.3) * pull;
+        bezierVertex(cp1x, cp1y, cp2x, cp2y, b[0], b[1]);
+      }
+      endShape(item.closed ? CLOSE : undefined);
     }
   }
 }`;
 }
 
 function buildRadialBody(animate) {
-  const spin = animate ? 'phase * 0.35' : '0';
-  return `function renderArt(phase) {
-  randomSeed(seed);
-  background(BG[0], BG[1], BG[2]);
-  noStroke();
-
-  const rings = max(8, round(lerp(12, 48, INTENSITY)));
-  const segments = max(24, round(lerp(42, 110, INTENSITY)));
-  const twist = lerp(0.04, 0.24, INTENSITY) * (random() < 0.5 ? 1 : -1);
-  const baseRot = random(TWO_PI) + ${spin};
-  const jitter = lerp(0.008, 0.045, INTENSITY);
-
-  const maxR = min(CANVAS_W, CANVAS_H) * 0.42;
-  const minR = max(10, min(CANVAS_W, CANVAS_H) * 0.025);
-  const segAngle = TWO_PI / segments;
-
-  push();
-  translate(CANVAS_W * 0.5, CANVAS_H * 0.5);
-
-  for (let ring = 0; ring < rings; ring++) {
-    const t = ring / max(1, rings - 1);
-    const rOuter = lerp(minR, maxR, t);
-    const rInner = rOuter - ((maxR - minR) / rings) * 1.15;
-    const rot = baseRot + ring * twist + ${spin} * (ring % 2 === 0 ? 0.25 : -0.18);
-
-    for (let seg = 0; seg < segments; seg++) {
-      const a1 = rot + seg * segAngle;
-      const a2 = a1 + segAngle * (0.92 + random(-jitter, jitter));
-      const idx = (seg + ring * 3 + floor(ring / 4)) % PALETTE.length;
-      fill(shiftCol(PALETTE[idx], 255));
-
-      beginShape();
-      vertex(cos(a1) * rOuter, sin(a1) * rOuter);
-      vertex(cos(a2) * rOuter, sin(a2) * rOuter);
-      vertex(cos(a2) * rInner, sin(a2) * rInner);
-      vertex(cos(a1) * rInner, sin(a1) * rInner);
-      endShape(CLOSE);
-    }
-  }
-
-  fill(shiftCol(PALETTE[0], 255));
-  circle(0, 0, minR * 1.7);
-
-  // Orbit subtle echoes of your drawn shapes around the rings
-  const stampCount = min(SHAPES.length, 16);
-  for (let i = 0; i < stampCount; i++) {
-    const item = SHAPES[i];
-    const ctr = shapeCenter(item);
-    const orbitR = maxR * random(0.45, 0.96);
-    const a = baseRot + (TWO_PI * i) / max(1, stampCount);
-    const sc = lerp(0.18, 0.42, INTENSITY);
-    push();
-    translate(cos(a) * orbitR, sin(a) * orbitR);
-    rotate(a + HALF_PI);
-    scale(sc);
-    applyPaint(item, 1.4, 210, random(PALETTE), false);
-    drawUnitCentered(item, ctr[0], ctr[1]);
-    pop();
-  }
-
-  pop();
-}`;
-}
-
-function buildScatterBody(animate) {
-  const swayX = animate ? 'sin(phase * 0.9 + k * 0.7) * 18 * INTENSITY' : '0';
-  const swayY = animate ? 'cos(phase * 0.8 + k * 0.5) * 18 * INTENSITY' : '0';
-  const swayR = animate ? 'sin(phase * 0.7 + k) * 0.25 * INTENSITY' : '0';
+  const spin = animate ? 'phase * 0.45' : '0';
   return `function renderArt(phase) {
   randomSeed(seed);
   background(BG[0], BG[1], BG[2]);
@@ -441,25 +572,72 @@ function buildScatterBody(animate) {
   strokeJoin(ROUND);
 
   if (SHAPES.length === 0) return;
-  const count = max(12, round(lerp(24, 180, INTENSITY)));
-  const minScale = lerp(0.32, 0.14, INTENSITY);
-  const maxScale = lerp(0.75, 1.25, INTENSITY);
+  const cx = BOUNDS.x + BOUNDS.w * 0.5;
+  const cy = BOUNDS.y + BOUNDS.h * 0.5;
+  const baseRadius = max(40, min(CANVAS_W, CANVAS_H) * 0.3);
+  const baseAngle = random(TWO_PI);
 
-  for (let k = 0; k < count; k++) {
-    const item = random(SHAPES);
+  // Move and rotate your existing shapes into a radial ring (1-to-1, no extra rings or copies)
+  for (let i = 0; i < SHAPES.length; i++) {
+    const item = SHAPES[i];
     const ctr = shapeCenter(item);
-    const tx = random(CANVAS_W * 0.06, CANVAS_W * 0.94) + ${swayX};
-    const ty = random(CANVAS_H * 0.06, CANVAS_H * 0.94) + ${swayY};
-    const sc = random(minScale, maxScale);
-    const turn = random(TWO_PI) + ${swayR};
-    const alpha = random(95, 240);
-    const col = random(PALETTE);
+    const orbitAngle = baseAngle + (TWO_PI * i) / SHAPES.length + ${spin};
+    const ringR = baseRadius * lerp(0.8, 1.15, (i % 3) / 2);
+    const targetX = cx + cos(orbitAngle) * ringR;
+    const targetY = cy + sin(orbitAngle) * ringR;
+
+    const px = lerp(ctr[0], targetX, INTENSITY);
+    const py = lerp(ctr[1], targetY, INTENSITY);
+    const turn = (orbitAngle + HALF_PI) * INTENSITY;
+    const sc = lerp(1, random(0.62, 1.18), INTENSITY);
+    const swapCol =
+      PALETTE_SHIFT > 0.5 && random() < (PALETTE_SHIFT - 0.4) * 0.7
+        ? random(PALETTE)
+        : null;
 
     push();
-    translate(tx, ty);
+    translate(px, py);
     rotate(turn);
     scale(sc);
-    applyPaint(item, 1 / max(0.35, sc), alpha, col, random() < 0.22);
+    applyPaint(item, 1 / max(0.5, sc), null, swapCol);
+    drawUnitCentered(item, ctr[0], ctr[1]);
+    pop();
+  }
+}`;
+}
+
+function buildScatterBody(animate) {
+  const swayX = animate ? 'sin(phase * 0.8 + i * 0.9) * 20 * INTENSITY' : '0';
+  const swayY = animate ? 'cos(phase * 0.7 + i * 0.6) * 20 * INTENSITY' : '0';
+  const swayR = animate ? 'sin(phase * 0.6 + i) * 0.2 * INTENSITY' : '0';
+  return `function renderArt(phase) {
+  randomSeed(seed);
+  background(BG[0], BG[1], BG[2]);
+  strokeCap(ROUND);
+  strokeJoin(ROUND);
+
+  // Redistribute, rotate, and scale your existing shapes directly (1-to-1, no extra copies)
+  const marginX = CANVAS_W * 0.1;
+  const marginY = CANVAS_H * 0.1;
+  for (let i = 0; i < SHAPES.length; i++) {
+    const item = SHAPES[i];
+    const ctr = shapeCenter(item);
+    const randX = random(marginX, CANVAS_W - marginX);
+    const randY = random(marginY, CANVAS_H - marginY);
+    const px = lerp(ctr[0], randX, INTENSITY) + ${swayX};
+    const py = lerp(ctr[1], randY, INTENSITY) + ${swayY};
+    const turn = random(-PI, PI) * INTENSITY + ${swayR};
+    const sc = lerp(1, random(0.45, 1.65), INTENSITY);
+    const swapCol =
+      PALETTE_SHIFT > 0.5 && random() < (PALETTE_SHIFT - 0.4) * 0.7
+        ? random(PALETTE)
+        : null;
+
+    push();
+    translate(px, py);
+    rotate(turn);
+    scale(sc);
+    applyPaint(item, 1 / max(0.45, sc), null, swapCol);
     drawUnitCentered(item, ctr[0], ctr[1]);
     pop();
   }
@@ -467,7 +645,7 @@ function buildScatterBody(animate) {
 }
 
 function buildFlowBody(animate) {
-  const zOffset = animate ? 'phase * 0.38' : '0';
+  const zExpr = animate ? 'phase * 0.35' : '0';
   return `function renderArt(phase) {
   randomSeed(seed);
   noiseSeed(seed);
@@ -475,61 +653,49 @@ function buildFlowBody(animate) {
   strokeCap(ROUND);
   strokeJoin(ROUND);
 
-  // Use your drawn shape centers as gentle swirl attractors
-  const anchors = SHAPES.map(shapeCenter);
-  const ribbonCount = max(40, round(lerp(70, 260, INTENSITY)));
-  const steps = max(18, round(lerp(22, 54, INTENSITY)));
-  const freq = lerp(0.0022, 0.0065, INTENSITY);
-  const stepLen = lerp(6, 13, INTENSITY);
-  const swirl = lerp(0.4, 2.2, INTENSITY);
+  // Steer and bend your existing shapes along a Perlin noise vector field (1-to-1, no added ribbons)
+  const freq = lerp(0.0022, 0.0055, INTENSITY);
+  const driftDist = lerp(0, 140, INTENSITY);
+  const twistStrength = lerp(0, 48, INTENSITY);
 
-  // Faint outline echo of your original drawing underneath
   for (let i = 0; i < SHAPES.length; i++) {
     const item = SHAPES[i];
-    const ctr = anchors[i];
-    push();
-    translate(ctr[0], ctr[1]);
-    applyPaint(item, 1, 55, item.fill || item.stroke, true);
-    drawUnitCentered(item, ctr[0], ctr[1]);
-    pop();
-  }
+    const { pts, closed } = sampleShapeContour(item);
+    if (pts.length < 2) continue;
+    const ctr = shapeCenter(item);
 
-  noFill();
-  for (let r = 0; r < ribbonCount; r++) {
-    let px = random(CANVAS_W);
-    let py = random(CANVAS_H);
-    const col = shiftCol(random(PALETTE), random(80, 225));
-    stroke(col);
-    strokeWeight(random(1.2, 2.2 + INTENSITY * 3.8));
-
-    beginShape();
-    for (let s = 0; s < steps; s++) {
-      vertex(px, py);
-      const nAngle = noise(px * freq, py * freq, ${zOffset}) * TWO_PI * 2.2;
-      let vx = cos(nAngle);
-      let vy = sin(nAngle);
-      for (let a = 0; a < anchors.length; a++) {
-        const dx = px - anchors[a][0];
-        const dy = py - anchors[a][1];
-        const dist = sqrt(dx * dx + dy * dy) + 18;
-        const influence = (swirl * 110) / (dist + 60);
-        // Tangential swirl around each drawn shape center
-        vx += (-dy / dist) * influence;
-        vy += (dx / dist) * influence;
-      }
-      const angle = atan2(vy, vx);
-      px += cos(angle) * stepLen;
-      py += sin(angle) * stepLen;
-      if (px < -40 || px > CANVAS_W + 40 || py < -40 || py > CANVAS_H + 40) break;
+    // Move the shape center along the flow field
+    let fx = ctr[0];
+    let fy = ctr[1];
+    const stepLen = driftDist / 10;
+    for (let s = 0; s < 10; s++) {
+      const a = noise(fx * freq, fy * freq, ${zExpr}) * TWO_PI * 2;
+      fx += cos(a) * stepLen;
+      fy += sin(a) * stepLen;
     }
-    endShape();
+    const shiftX = fx - ctr[0];
+    const shiftY = fy - ctr[1];
+    const swapCol =
+      PALETTE_SHIFT > 0.5 && random() < (PALETTE_SHIFT - 0.4) * 0.7
+        ? random(PALETTE)
+        : null;
+
+    applyPaint(item, 1, null, swapCol);
+    beginShape();
+    for (let k = 0; k < pts.length; k++) {
+      const bx = pts[k][0] + shiftX;
+      const by = pts[k][1] + shiftY;
+      const localAng = noise(pts[k][0] * freq * 1.4, pts[k][1] * freq * 1.4, ${zExpr} + 7.3) * TWO_PI * 2;
+      vertex(bx + cos(localAng) * twistStrength, by + sin(localAng) * twistStrength);
+    }
+    endShape(closed ? CLOSE : undefined);
   }
 }`;
 }
 
 export function convertModelToGenerative(
   model,
-  { style = 'remix', intensity = 55, paletteShift = 25, preserveBg = true, animate = false } = {}
+  { style = 'remix', intensity = 35, paletteShift = 10, preserveBg = true, animate = false } = {}
 ) {
   const width = Math.max(50, Math.round(Number(model?.width) || 1000));
   const height = Math.max(50, Math.round(Number(model?.height) || 1000));
@@ -561,8 +727,8 @@ export function convertModelToGenerative(
     case 'mosaic':
       body = buildMosaicBody(animate);
       break;
-    case 'echo':
-      body = buildEchoBody(animate);
+    case 'curves':
+      body = buildCurvesBody(animate);
       break;
     case 'radial':
       body = buildRadialBody(animate);
@@ -580,7 +746,6 @@ export function convertModelToGenerative(
   }
 
   const styleMeta = GENERATIVE_STYLES.find((g) => g.id === style) || GENERATIVE_STYLES[0];
-  const needsUnitHelper = style !== 'mosaic';
 
   const setupLines = animate
     ? [
@@ -635,16 +800,7 @@ export function convertModelToGenerative(
     '',
     setupLines.join('\n'),
     '',
-    needsUnitHelper ? sharedHelpersBlock() : `function shiftCol(src, alphaOverride) {
-  const base = src || PALETTE[0];
-  const spread = PALETTE_SHIFT * 75;
-  const r = constrain(base[0] + random(-spread, spread), 0, 255);
-  const g = constrain(base[1] + random(-spread, spread), 0, 255);
-  const b = constrain(base[2] + random(-spread, spread), 0, 255);
-  const baseA = base.length >= 4 ? base[3] : 255;
-  const a = alphaOverride === null || alphaOverride === undefined ? baseA : alphaOverride;
-  return color(r, g, b, constrain(a, 0, 255));
-}`,
+    sharedHelpersBlock(),
     '',
     body,
     '',
