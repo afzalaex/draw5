@@ -21,6 +21,7 @@ import {
   withColorAlphaPercent,
 } from './model.js';
 import { bakeShapesIntoP5, emitOverlayDrawBody, modelToP5, tryParseP5ToModel } from './codegen.js';
+import { GENERATIVE_STYLES, convertModelToGenerative } from './generative.js';
 import { modelToSVG, svgToModel } from './svg.js';
 import { createSketchRunner } from './runner.js';
 import { createCodeEditor } from './editor.js';
@@ -243,6 +244,20 @@ const p5ModalBodyEl = document.getElementById('p5-modal-body');
 const p5ModalCloseBtn = document.getElementById('p5-modal-close');
 const p5ModalCancelBtn = document.getElementById('p5-modal-cancel');
 const p5ModalOpenLink = document.getElementById('p5-modal-open');
+
+const btnConvertGen = document.getElementById('btn-convert-gen');
+const genModalEl = document.getElementById('gen-convert-modal');
+const genModalCloseBtn = document.getElementById('gen-modal-close');
+const genModalCancelBtn = document.getElementById('gen-modal-cancel');
+const genModalConfirmBtn = document.getElementById('gen-modal-confirm');
+const genStyleGridEl = document.getElementById('gen-style-grid');
+const genStyleDescEl = document.getElementById('gen-style-desc');
+const genIntensityEl = document.getElementById('gen-intensity');
+const genIntensityValEl = document.getElementById('gen-intensity-val');
+const genPaletteShiftEl = document.getElementById('gen-palette-shift');
+const genPaletteShiftValEl = document.getElementById('gen-palette-shift-val');
+const genPreserveBgEl = document.getElementById('gen-preserve-bg');
+const genAnimateEl = document.getElementById('gen-animate');
 
 const consoleBarEl = document.getElementById('console-bar');
 const consoleTitleEl = document.getElementById('console-title');
@@ -551,6 +566,11 @@ function updateMeta() {
   const hasSel = selCount > 0;
   btnDuplicate.disabled = !hasSel;
   btnDelete.disabled = !hasSel;
+  btnConvertGen.disabled = count === 0;
+  btnConvertGen.title =
+    count === 0
+      ? 'Draw at least one element first to convert'
+      : 'Convert your current drawing into standalone generative p5.js code';
 }
 
 function updateFrameDimensions() {
@@ -2782,6 +2802,81 @@ p5ModalEl.addEventListener('click', (event) => {
   if (event.target === p5ModalEl) closeP5Modal();
 });
 
+// ── Convert Drawing to Generative Art Modal ──────────────────────
+let selectedGenStyle = GENERATIVE_STYLES[0].id;
+
+function renderGenStyleButtons() {
+  genStyleGridEl.innerHTML = '';
+  for (const style of GENERATIVE_STYLES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = style.id === selectedGenStyle ? 'gen-style-btn active' : 'gen-style-btn';
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(style.id === selectedGenStyle));
+    btn.textContent = style.label;
+    btn.addEventListener('click', () => {
+      selectedGenStyle = style.id;
+      renderGenStyleButtons();
+    });
+    genStyleGridEl.appendChild(btn);
+  }
+  const activeMeta = GENERATIVE_STYLES.find((s) => s.id === selectedGenStyle) || GENERATIVE_STYLES[0];
+  genStyleDescEl.textContent = activeMeta.desc;
+}
+
+function openGenModal() {
+  if (state.mode !== 'model' || state.model.shapes.length === 0) return;
+  renderGenStyleButtons();
+  genIntensityValEl.textContent = `${genIntensityEl.value}%`;
+  genPaletteShiftValEl.textContent = `${genPaletteShiftEl.value}%`;
+  genModalEl.hidden = false;
+  genModalConfirmBtn.focus();
+}
+
+function closeGenModal() {
+  genModalEl.hidden = true;
+}
+
+btnConvertGen.addEventListener('click', openGenModal);
+genModalCloseBtn.addEventListener('click', closeGenModal);
+genModalCancelBtn.addEventListener('click', closeGenModal);
+genModalEl.addEventListener('click', (event) => {
+  if (event.target === genModalEl) closeGenModal();
+});
+
+genIntensityEl.addEventListener('input', () => {
+  genIntensityValEl.textContent = `${genIntensityEl.value}%`;
+});
+genPaletteShiftEl.addEventListener('input', () => {
+  genPaletteShiftValEl.textContent = `${genPaletteShiftEl.value}%`;
+});
+
+genModalConfirmBtn.addEventListener('click', () => {
+  if (state.model.shapes.length === 0) return;
+  const code = convertModelToGenerative(state.model, {
+    style: selectedGenStyle,
+    intensity: Number(genIntensityEl.value),
+    paletteShift: Number(genPaletteShiftEl.value),
+    preserveBg: genPreserveBgEl.checked,
+    animate: genAnimateEl.checked,
+  });
+  closeGenModal();
+  state.generativeCode = code;
+  state.mode = 'custom';
+  state.customCanvasSize = null;
+  state.overlayShapes = [];
+  clearSelection();
+  state.penDraft = null;
+  jsEditor.setValue(code, { silent: true });
+  setBadge(svgBadgeEl, 'Paused', 'custom');
+  updateFrameDimensions();
+  syncStyleControlsFromSelection();
+  updateMeta();
+  setSyncStatus();
+  persistState();
+  runSketch(code);
+});
+
 btnCopyJs.addEventListener('click', () => copyWithFeedback(btnCopyJs, jsEditor.getValue()));
 btnOpenP5.addEventListener('click', async () => {
   const ok = await copyText(jsEditor.getValue());
@@ -3133,6 +3228,10 @@ window.addEventListener('keydown', (event) => {
 
   if (event.key === 'Escape') {
     closeAllMenus();
+    if (!genModalEl.hidden) {
+      closeGenModal();
+      return;
+    }
     if (!p5ModalEl.hidden) {
       closeP5Modal();
       return;

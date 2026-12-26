@@ -268,6 +268,20 @@
                     </div>
                     <div id="guides-list" class="guides-list"></div>
                   </div>
+
+                  <div class="gen-convert-block">
+                    <div class="inspector-row">
+                      <span class="field-label">Generative</span>
+                    </div>
+                    <button
+                      type="button"
+                      id="btn-convert-gen"
+                      class="insp-btn insp-btn-accent"
+                      title="Convert your current drawing into standalone generative p5.js code"
+                    >
+                      Convert to Generative ↗
+                    </button>
+                  </div>
                 </div>
 
                 <div class="inspector-section" id="inspector-shape-section" hidden>
@@ -460,6 +474,50 @@
             >
               Continue to p5.js ↗
             </a>
+          </div>
+        </div>
+      </div>
+
+      <div id="gen-convert-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="gen-modal-title" hidden>
+        <div class="modal-card modal-card-gen">
+          <div class="modal-head">
+            <h2 id="gen-modal-title" class="modal-title">Convert drawing to generative art</h2>
+            <button type="button" id="gen-modal-close" class="modal-close" aria-label="Close dialog">×</button>
+          </div>
+          <div class="gen-modal-body">
+            <div class="gen-style-grid" id="gen-style-grid" role="radiogroup" aria-label="Generative style"></div>
+            <p id="gen-style-desc" class="gen-style-desc"></p>
+
+            <div class="gen-controls">
+              <label class="gen-slider-row">
+                <span>Variation</span>
+                <input type="range" id="gen-intensity" min="0" max="100" step="1" value="55" />
+                <span id="gen-intensity-val" class="mono-val">55%</span>
+              </label>
+              <label class="gen-slider-row">
+                <span>Color shift</span>
+                <input type="range" id="gen-palette-shift" min="0" max="100" step="1" value="25" />
+                <span id="gen-palette-shift-val" class="mono-val">25%</span>
+              </label>
+              <div class="gen-checks-row">
+                <label class="inline-check">
+                  <input type="checkbox" id="gen-preserve-bg" checked />
+                  <span>Keep background</span>
+                </label>
+                <label class="inline-check">
+                  <input type="checkbox" id="gen-animate" />
+                  <span>Animate motion</span>
+                </label>
+              </div>
+            </div>
+
+            <p class="gen-modal-note">
+              Your original drawing stays intact in <strong>Draw</strong> mode. Generated code is standalone p5.js: click the canvas or press Space to remix variations.
+            </p>
+          </div>
+          <div class="modal-actions">
+            <button type="button" id="gen-modal-cancel" class="action-btn">Cancel</button>
+            <button type="button" id="gen-modal-confirm" class="action-btn action-primary">Generate Art</button>
           </div>
         </div>
       </div>

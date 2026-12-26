@@ -1024,6 +1024,32 @@ input[type='range']::-moz-range-thumb {
   border-color: var(--color-error-text);
 }
 
+.gen-convert-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.insp-btn-accent {
+  width: 100%;
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  font-weight: 500;
+}
+
+.insp-btn-accent:hover:not(:disabled) {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #ffffff;
+}
+
+.insp-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .guides-block {
   display: flex;
   flex-direction: column;
@@ -1540,6 +1566,98 @@ input[type='range']::-moz-range-thumb {
   color: var(--color-text);
   display: flex;
   flex-direction: column;
+}
+
+.modal-card-gen {
+  max-width: 480px;
+}
+
+.gen-modal-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gen-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gen-style-btn {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.gen-style-btn:hover {
+  border-color: var(--color-text);
+  color: var(--color-text);
+}
+
+.gen-style-btn.active {
+  background: var(--color-invert-bg);
+  border-color: var(--color-invert-bg);
+  color: var(--color-invert-text);
+  font-weight: 600;
+}
+
+.gen-style-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 1.45;
+  min-height: 1.45em;
+}
+
+.gen-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.gen-slider-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 38px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.gen-slider-row .mono-val {
+  text-align: right;
+  color: var(--color-text);
+}
+
+.gen-checks-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding-top: 2px;
+}
+
+.gen-modal-note {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+  font-size: 11px;
+  color: var(--color-text-subtle);
+  line-height: 1.45;
+}
+
+.gen-modal-note strong {
+  color: var(--color-text);
+  font-weight: 600;
 }
 
 .modal-head {
