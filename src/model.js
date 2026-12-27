@@ -4,6 +4,30 @@ export function nextShapeId(prefix = 's') {
   return `${prefix}-${idCounter++}`;
 }
 
+export function ensureUniqueShapeIds(...shapeLists) {
+  const seen = new Set();
+  for (const list of shapeLists) {
+    if (!Array.isArray(list)) continue;
+    for (const s of list) {
+      if (!s || typeof s.id !== 'string') continue;
+      const m = /^s-(\d+)$/.exec(s.id);
+      if (m) {
+        idCounter = Math.max(idCounter, Number(m[1]) + 1);
+      }
+    }
+  }
+  for (const list of shapeLists) {
+    if (!Array.isArray(list)) continue;
+    for (const s of list) {
+      if (!s) continue;
+      if (!s.id || seen.has(s.id)) {
+        s.id = nextShapeId();
+      }
+      seen.add(s.id);
+    }
+  }
+}
+
 export function roundNum(value, decimals = 1) {
   const factor = 10 ** decimals;
   const rounded = Math.round(value * factor) / factor;
@@ -214,16 +238,92 @@ export function simplifyPoints(points, epsilon = 2.4) {
   ];
 }
 
+export function normalizeAngle(deg) {
+  let a = (Number(deg) || 0) % 360;
+  if (a > 180) a -= 360;
+  if (a <= -180) a += 360;
+  return Object.is(a, -0) ? 0 : roundNum(a, 1);
+}
+
+export function rotatePoint(px, py, cx, cy, angleDeg) {
+  const rad = (angleDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const dx = px - cx;
+  const dy = py - cy;
+  return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+}
+
+export function getRotatedRectCorners(shape) {
+  const cx = shape.x + shape.w / 2;
+  const cy = shape.y + shape.h / 2;
+  const rot = Number(shape.rotation) || 0;
+  const raw = [
+    [shape.x, shape.y],
+    [shape.x + shape.w, shape.y],
+    [shape.x + shape.w, shape.y + shape.h],
+    [shape.x, shape.y + shape.h],
+  ];
+  if (!rot) return raw;
+  return raw.map(([px, py]) => rotatePoint(px, py, cx, cy, rot));
+}
+
+export function getShapeCenter(shape) {
+  switch (shape.type) {
+    case 'circle':
+    case 'ellipse':
+      return { x: shape.x, y: shape.y };
+    case 'rect':
+      return { x: shape.x + shape.w / 2, y: shape.y + shape.h / 2 };
+    case 'line':
+      return { x: (shape.x1 + shape.x2) / 2, y: (shape.y1 + shape.y2) / 2 };
+    case 'path': {
+      const b = getShapeBounds(shape);
+      return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    }
+    default:
+      return { x: 0, y: 0 };
+  }
+}
+
 export function getShapeBounds(shape) {
   switch (shape.type) {
     case 'circle': {
       const r = shape.d / 2;
       return { x: shape.x - r, y: shape.y - r, w: shape.d, h: shape.d };
     }
-    case 'ellipse':
-      return { x: shape.x - shape.w / 2, y: shape.y - shape.h / 2, w: shape.w, h: shape.h };
-    case 'rect':
-      return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
+    case 'ellipse': {
+      const rot = Number(shape.rotation) || 0;
+      const rx = shape.w / 2;
+      const ry = shape.h / 2;
+      if (!rot) {
+        return { x: shape.x - rx, y: shape.y - ry, w: shape.w, h: shape.h };
+      }
+      const rad = (rot * Math.PI) / 180;
+      const c = Math.cos(rad);
+      const s = Math.sin(rad);
+      const hw = Math.hypot(rx * c, ry * s);
+      const hh = Math.hypot(rx * s, ry * c);
+      return { x: shape.x - hw, y: shape.y - hh, w: hw * 2, h: hh * 2 };
+    }
+    case 'rect': {
+      const rot = Number(shape.rotation) || 0;
+      if (!rot) {
+        return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
+      }
+      const corners = getRotatedRectCorners(shape);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [cx, cy] of corners) {
+        if (cx < minX) minX = cx;
+        if (cy < minY) minY = cy;
+        if (cx > maxX) maxX = cx;
+        if (cy > maxY) maxY = cy;
+      }
+      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    }
     case 'line': {
       const minX = Math.min(shape.x1, shape.x2);
       const minY = Math.min(shape.y1, shape.y2);
@@ -296,11 +396,164 @@ export function translateShape(shape, dx, dy) {
   }
 }
 
+export function rotateShape(shape, angleDeg, pivotX, pivotY) {
+  const delta = Number(angleDeg) || 0;
+  if (!delta) return shape;
+  const ctr = getShapeCenter(shape);
+  const px = pivotX !== undefined ? pivotX : ctr.x;
+  const py = pivotY !== undefined ? pivotY : ctr.y;
+
+  switch (shape.type) {
+    case 'circle': {
+      const [nx, ny] = rotatePoint(shape.x, shape.y, px, py, delta);
+      const nextRot = normalizeAngle((Number(shape.rotation) || 0) + delta);
+      const out = { ...shape, x: roundNum(nx, 1), y: roundNum(ny, 1) };
+      if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+      else delete out.rotation;
+      return out;
+    }
+    case 'ellipse': {
+      const [nx, ny] = rotatePoint(shape.x, shape.y, px, py, delta);
+      const nextRot = normalizeAngle((Number(shape.rotation) || 0) + delta);
+      const out = { ...shape, x: roundNum(nx, 1), y: roundNum(ny, 1) };
+      if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+      else delete out.rotation;
+      return out;
+    }
+    case 'rect': {
+      const [ncx, ncy] = rotatePoint(ctr.x, ctr.y, px, py, delta);
+      const nextRot = normalizeAngle((Number(shape.rotation) || 0) + delta);
+      const out = {
+        ...shape,
+        x: roundNum(ncx - shape.w / 2, 1),
+        y: roundNum(ncy - shape.h / 2, 1),
+      };
+      if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+      else delete out.rotation;
+      return out;
+    }
+    case 'line': {
+      const [nx1, ny1] = rotatePoint(shape.x1, shape.y1, px, py, delta);
+      const [nx2, ny2] = rotatePoint(shape.x2, shape.y2, px, py, delta);
+      const nextRot = normalizeAngle((Number(shape.rotation) || 0) + delta);
+      const out = {
+        ...shape,
+        x1: roundNum(nx1, 1),
+        y1: roundNum(ny1, 1),
+        x2: roundNum(nx2, 1),
+        y2: roundNum(ny2, 1),
+      };
+      if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+      else delete out.rotation;
+      return out;
+    }
+    case 'path': {
+      const nextRot = normalizeAngle((Number(shape.rotation) || 0) + delta);
+      const out = {
+        ...shape,
+        points: (shape.points || []).map(([vx, vy]) => {
+          const [nx, ny] = rotatePoint(vx, vy, px, py, delta);
+          return [roundNum(nx, 1), roundNum(ny, 1)];
+        }),
+      };
+      if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+      else delete out.rotation;
+      return out;
+    }
+    default:
+      return shape;
+  }
+}
+
+export function scaleShape(shape, sx, sy, pivotX, pivotY) {
+  const ctr = getShapeCenter(shape);
+  const px = pivotX !== undefined ? pivotX : ctr.x;
+  const py = pivotY !== undefined ? pivotY : ctr.y;
+  const absX = Math.abs(sx);
+  const absY = Math.abs(sy);
+  const flipped = sx * sy < 0;
+
+  switch (shape.type) {
+    case 'circle': {
+      const nx = px + (shape.x - px) * sx;
+      const ny = py + (shape.y - py) * sy;
+      const nd = Math.max(2, shape.d * ((absX + absY) / 2));
+      return { ...shape, x: roundNum(nx, 1), y: roundNum(ny, 1), d: roundNum(nd, 1) };
+    }
+    case 'ellipse': {
+      const nx = px + (shape.x - px) * sx;
+      const ny = py + (shape.y - py) * sy;
+      const nw = Math.max(2, shape.w * absX);
+      const nh = Math.max(2, shape.h * absY);
+      const out = { ...shape, x: roundNum(nx, 1), y: roundNum(ny, 1), w: roundNum(nw, 1), h: roundNum(nh, 1) };
+      if (flipped && shape.rotation) {
+        const nextRot = normalizeAngle(-shape.rotation);
+        if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+        else delete out.rotation;
+      }
+      return out;
+    }
+    case 'rect': {
+      const ncx = px + (ctr.x - px) * sx;
+      const ncy = py + (ctr.y - py) * sy;
+      const nw = Math.max(2, shape.w * absX);
+      const nh = Math.max(2, shape.h * absY);
+      const out = {
+        ...shape,
+        x: roundNum(ncx - nw / 2, 1),
+        y: roundNum(ncy - nh / 2, 1),
+        w: roundNum(nw, 1),
+        h: roundNum(nh, 1),
+      };
+      if (flipped && shape.rotation) {
+        const nextRot = normalizeAngle(-shape.rotation);
+        if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+        else delete out.rotation;
+      }
+      return out;
+    }
+    case 'line': {
+      const out = {
+        ...shape,
+        x1: roundNum(px + (shape.x1 - px) * sx, 1),
+        y1: roundNum(py + (shape.y1 - py) * sy, 1),
+        x2: roundNum(px + (shape.x2 - px) * sx, 1),
+        y2: roundNum(py + (shape.y2 - py) * sy, 1),
+      };
+      if (flipped && shape.rotation) {
+        const nextRot = normalizeAngle(-shape.rotation);
+        if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+        else delete out.rotation;
+      }
+      return out;
+    }
+    case 'path': {
+      const out = {
+        ...shape,
+        points: (shape.points || []).map(([vx, vy]) => [
+          roundNum(px + (vx - px) * sx, 1),
+          roundNum(py + (vy - py) * sy, 1),
+        ]),
+      };
+      if (flipped && shape.rotation) {
+        const nextRot = normalizeAngle(-shape.rotation);
+        if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+        else delete out.rotation;
+      }
+      return out;
+    }
+    default:
+      return shape;
+  }
+}
+
 /**
- * Resizes a shape cleanly using a corner handle ('nw' | 'ne' | 'se' | 'sw')
+ * Resizes a shape cleanly using a corner or edge handle
+ * ('nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w')
  * or endpoint handle ('p1' | 'p2' for line) relative to the original shape.
+ * Supports rotated rect/ellipse, Shift (lock aspect ratio), and Alt (from center).
  */
-export function resizeShapeByHandle(orig, handle, pt, { shiftKey = false } = {}) {
+export function resizeShapeByHandle(orig, handle, pt, { shiftKey = false, altKey = false } = {}) {
   if (orig.type === 'line') {
     if (handle === 'p1') {
       return { ...orig, x1: roundNum(pt.x, 0), y1: roundNum(pt.y, 0) };
@@ -311,15 +564,29 @@ export function resizeShapeByHandle(orig, handle, pt, { shiftKey = false } = {})
     return orig;
   }
 
+  const hasW = handle.includes('w');
+  const hasE = handle.includes('e');
+  const hasN = handle.includes('n');
+  const hasS = handle.includes('s');
+
   if (orig.type === 'circle') {
-    const r = Math.max(4, Math.hypot(pt.x - orig.x, pt.y - orig.y));
-    return { ...orig, d: roundNum(r * 2, 0) };
+    const r =
+      hasE || hasW
+        ? Math.abs(pt.x - orig.x)
+        : hasN || hasS
+        ? Math.abs(pt.y - orig.y)
+        : Math.hypot(pt.x - orig.x, pt.y - orig.y);
+    const radius = Math.max(4, r);
+    if (!hasN && !hasS && !hasE && !hasW) return orig;
+    return { ...orig, d: roundNum(radius * 2, 0) };
   }
 
   if (orig.type === 'ellipse') {
-    let rx = Math.max(4, Math.abs(pt.x - orig.x));
-    let ry = Math.max(4, Math.abs(pt.y - orig.y));
-    if (shiftKey) {
+    const rot = Number(orig.rotation) || 0;
+    const [lx, ly] = rot ? rotatePoint(pt.x, pt.y, orig.x, orig.y, -rot) : [pt.x, pt.y];
+    let rx = hasE || hasW ? Math.max(4, Math.abs(lx - orig.x)) : orig.w / 2;
+    let ry = hasN || hasS ? Math.max(4, Math.abs(ly - orig.y)) : orig.h / 2;
+    if (shiftKey && (hasE || hasW) && (hasN || hasS)) {
       const m = Math.max(rx, ry);
       rx = m;
       ry = m;
@@ -328,55 +595,96 @@ export function resizeShapeByHandle(orig, handle, pt, { shiftKey = false } = {})
   }
 
   if (orig.type === 'rect') {
-    const anchorX = handle.includes('w') ? orig.x + orig.w : orig.x;
-    const anchorY = handle.includes('n') ? orig.y + orig.h : orig.y;
-    let dx = pt.x - anchorX;
-    let dy = pt.y - anchorY;
-    if (shiftKey) {
-      const size = Math.max(Math.abs(dx), Math.abs(dy));
-      dx = dx < 0 ? -size : size;
-      dy = dy < 0 ? -size : size;
+    const rot = Number(orig.rotation) || 0;
+    const cx = orig.x + orig.w / 2;
+    const cy = orig.y + orig.h / 2;
+    const [lx, ly] = rot ? rotatePoint(pt.x, pt.y, cx, cy, -rot) : [pt.x, pt.y];
+
+    let left = orig.x;
+    let right = orig.x + orig.w;
+    let top = orig.y;
+    let bottom = orig.y + orig.h;
+
+    if (altKey) {
+      if (hasE || hasW) {
+        const hw = Math.max(3, Math.abs(lx - cx));
+        left = cx - hw;
+        right = cx + hw;
+      }
+      if (hasN || hasS) {
+        const hh = Math.max(3, Math.abs(ly - cy));
+        top = cy - hh;
+        bottom = cy + hh;
+      }
+      if (shiftKey && (hasE || hasW) && (hasN || hasS)) {
+        const ratio = orig.w / Math.max(1, orig.h);
+        const nw = right - left;
+        const nh = bottom - top;
+        if (nw / Math.max(1, nh) > ratio) {
+          const adjH = nw / ratio;
+          top = cy - adjH / 2;
+          bottom = cy + adjH / 2;
+        } else {
+          const adjW = nh * ratio;
+          left = cx - adjW / 2;
+          right = cx + adjW / 2;
+        }
+      }
+    } else {
+      if (hasW) left = Math.min(right - 6, lx);
+      if (hasE) right = Math.max(left + 6, lx);
+      if (hasN) top = Math.min(bottom - 6, ly);
+      if (hasS) bottom = Math.max(top + 6, ly);
+      if (shiftKey && (hasE || hasW) && (hasN || hasS)) {
+        const ratio = orig.w / Math.max(1, orig.h);
+        const nw = Math.max(6, right - left);
+        const nh = Math.max(6, bottom - top);
+        if (nw / Math.max(1, nh) > ratio) {
+          const adjH = nw / ratio;
+          if (hasN) top = bottom - adjH;
+          else bottom = top + adjH;
+        } else {
+          const adjW = nh * ratio;
+          if (hasW) left = right - adjW;
+          else right = left + adjW;
+        }
+      }
     }
-    const x = Math.min(anchorX, anchorX + dx);
-    const y = Math.min(anchorY, anchorY + dy);
-    const w = Math.max(6, Math.abs(dx));
-    const h = Math.max(6, Math.abs(dy));
-    return {
+
+    const nw = Math.max(6, right - left);
+    const nh = Math.max(6, bottom - top);
+    const localCx = left + nw / 2;
+    const localCy = top + nh / 2;
+    const [worldCx, worldCy] = rot ? rotatePoint(localCx, localCy, cx, cy, rot) : [localCx, localCy];
+    const out = {
       ...orig,
-      x: roundNum(x, 0),
-      y: roundNum(y, 0),
-      w: roundNum(w, 0),
-      h: roundNum(h, 0),
+      x: roundNum(worldCx - nw / 2, 1),
+      y: roundNum(worldCy - nh / 2, 1),
+      w: roundNum(nw, 1),
+      h: roundNum(nh, 1),
     };
+    return out;
   }
 
   if (orig.type === 'path') {
     const b = getShapeBounds(orig);
     if (b.w < 1 && b.h < 1) return orig;
-    const anchorX = handle.includes('w') ? b.x + b.w : b.x;
-    const anchorY = handle.includes('n') ? b.y + b.h : b.y;
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    const anchorX = altKey ? cx : hasW ? b.x + b.w : hasE ? b.x : cx;
+    const anchorY = altKey ? cy : hasN ? b.y + b.h : hasS ? b.y : cy;
     const origW = Math.max(1, b.w);
     const origH = Math.max(1, b.h);
-    let sx = Math.abs(pt.x - anchorX) / origW;
-    let sy = Math.abs(pt.y - anchorY) / origH;
-    sx = Math.max(0.1, sx);
-    sy = Math.max(0.1, sy);
-    if (shiftKey) {
+    let sx = hasE || hasW ? Math.max(0.08, Math.abs(pt.x - anchorX) / (altKey ? origW / 2 : origW)) : 1;
+    let sy = hasN || hasS ? Math.max(0.08, Math.abs(pt.y - anchorY) / (altKey ? origH / 2 : origH)) : 1;
+    if (shiftKey && (hasE || hasW) && (hasN || hasS)) {
       const uni = Math.max(sx, sy);
       sx = uni;
       sy = uni;
     }
-    const signX = pt.x < anchorX ? -1 : 1;
-    const signY = pt.y < anchorY ? -1 : 1;
-    const origSignX = handle.includes('w') ? -1 : 1;
-    const origSignY = handle.includes('n') ? -1 : 1;
-    return {
-      ...orig,
-      points: orig.points.map(([px, py]) => [
-        roundNum(anchorX + (px - anchorX) * sx * (signX * origSignX), 0),
-        roundNum(anchorY + (py - anchorY) * sy * (signY * origSignY), 0),
-      ]),
-    };
+    const signX = !altKey && (hasE || hasW) ? ((pt.x < anchorX ? -1 : 1) * (hasW ? -1 : 1)) : 1;
+    const signY = !altKey && (hasN || hasS) ? ((pt.y < anchorY ? -1 : 1) * (hasN ? -1 : 1)) : 1;
+    return scaleShape(orig, sx * signX, sy * signY, anchorX, anchorY);
   }
 
   return orig;
@@ -439,24 +747,30 @@ export function hitTestShape(shape, px, py) {
       return Math.abs(dist - r) <= strokeTol;
     }
     case 'ellipse': {
+      const rot = Number(shape.rotation) || 0;
+      const [lx, ly] = rot ? rotatePoint(px, py, shape.x, shape.y, -rot) : [px, py];
       const rx = Math.max(shape.w / 2, 1);
       const ry = Math.max(shape.h / 2, 1);
-      const norm = ((px - shape.x) ** 2) / (rx ** 2) + ((py - shape.y) ** 2) / (ry ** 2);
+      const norm = ((lx - shape.x) ** 2) / (rx ** 2) + ((ly - shape.y) ** 2) / (ry ** 2);
       if (shape.fill) return norm <= 1.15;
       return Math.abs(Math.sqrt(norm) - 1) * Math.min(rx, ry) <= strokeTol;
     }
     case 'rect': {
+      const rot = Number(shape.rotation) || 0;
+      const cx = shape.x + shape.w / 2;
+      const cy = shape.y + shape.h / 2;
+      const [lx, ly] = rot ? rotatePoint(px, py, cx, cy, -rot) : [px, py];
       const inside =
-        px >= shape.x - strokeTol * 0.4 &&
-        px <= shape.x + shape.w + strokeTol * 0.4 &&
-        py >= shape.y - strokeTol * 0.4 &&
-        py <= shape.y + shape.h + strokeTol * 0.4;
+        lx >= shape.x - strokeTol * 0.4 &&
+        lx <= shape.x + shape.w + strokeTol * 0.4 &&
+        ly >= shape.y - strokeTol * 0.4 &&
+        ly <= shape.y + shape.h + strokeTol * 0.4;
       if (!inside) return false;
       if (shape.fill) return true;
-      const nearLeft = Math.abs(px - shape.x) <= strokeTol;
-      const nearRight = Math.abs(px - (shape.x + shape.w)) <= strokeTol;
-      const nearTop = Math.abs(py - shape.y) <= strokeTol;
-      const nearBottom = Math.abs(py - (shape.y + shape.h)) <= strokeTol;
+      const nearLeft = Math.abs(lx - shape.x) <= strokeTol;
+      const nearRight = Math.abs(lx - (shape.x + shape.w)) <= strokeTol;
+      const nearTop = Math.abs(ly - shape.y) <= strokeTol;
+      const nearBottom = Math.abs(ly - (shape.y + shape.h)) <= strokeTol;
       return nearLeft || nearRight || nearTop || nearBottom;
     }
     case 'line':

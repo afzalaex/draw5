@@ -162,23 +162,57 @@ function emitShape(shape) {
     case 'circle':
       lines.push(`circle(${roundNum(shape.x)}, ${roundNum(shape.y)}, ${roundNum(shape.d)});`);
       break;
-    case 'ellipse':
-      lines.push(
-        `ellipse(${roundNum(shape.x)}, ${roundNum(shape.y)}, ${roundNum(shape.w)}, ${roundNum(shape.h)});`
-      );
-      break;
-    case 'rect':
-      lines.push(
-        `rect(${roundNum(shape.x)}, ${roundNum(shape.y)}, ${roundNum(shape.w)}, ${roundNum(shape.h)});`
-      );
-      break;
-    case 'path':
-      lines.push('beginShape();');
-      for (const [px, py] of shape.points || []) {
-        lines.push(`vertex(${roundNum(px)}, ${roundNum(py)});`);
+    case 'ellipse': {
+      const rot = Number(shape.rotation) || 0;
+      if (Math.abs(rot) >= 0.05) {
+        lines.push('push();');
+        lines.push(`translate(${roundNum(shape.x)}, ${roundNum(shape.y)});`);
+        lines.push(`rotate(radians(${roundNum(rot, 1)}));`);
+        lines.push(`ellipse(0, 0, ${roundNum(shape.w)}, ${roundNum(shape.h)});`);
+        lines.push('pop();');
+      } else {
+        lines.push(
+          `ellipse(${roundNum(shape.x)}, ${roundNum(shape.y)}, ${roundNum(shape.w)}, ${roundNum(shape.h)});`
+        );
       }
-      lines.push(shape.closed ? 'endShape(CLOSE);' : 'endShape();');
       break;
+    }
+    case 'rect': {
+      const rot = Number(shape.rotation) || 0;
+      if (Math.abs(rot) >= 0.05) {
+        const cx = shape.x + shape.w / 2;
+        const cy = shape.y + shape.h / 2;
+        lines.push('push();');
+        lines.push(`translate(${roundNum(cx)}, ${roundNum(cy)});`);
+        lines.push(`rotate(radians(${roundNum(rot, 1)}));`);
+        lines.push(
+          `rect(${roundNum(-shape.w / 2)}, ${roundNum(-shape.h / 2)}, ${roundNum(shape.w)}, ${roundNum(shape.h)});`
+        );
+        lines.push('pop();');
+      } else {
+        lines.push(
+          `rect(${roundNum(shape.x)}, ${roundNum(shape.y)}, ${roundNum(shape.w)}, ${roundNum(shape.h)});`
+        );
+      }
+      break;
+    }
+    case 'path': {
+      const pts = shape.points || [];
+      if (pts.length === 1) {
+        if (!shape.stroke) {
+          lines.push(`stroke(${formatP5ColorArgs(shape.fill || [255, 255, 255])});`);
+          lines.push(`strokeWeight(${roundNum(Math.max(2, shape.strokeWeight ?? 2))});`);
+        }
+        lines.push(`point(${roundNum(pts[0][0])}, ${roundNum(pts[0][1])});`);
+      } else {
+        lines.push('beginShape();');
+        for (const [px, py] of pts) {
+          lines.push(`vertex(${roundNum(px)}, ${roundNum(py)});`);
+        }
+        lines.push(shape.closed ? 'endShape(CLOSE);' : 'endShape();');
+      }
+      break;
+    }
   }
 
   return lines;
@@ -374,6 +408,10 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
   let currentStroke = [0, 0, 0];
   let currentWeight = 1;
   let activePoints = null;
+  let txStack = [];
+  let curTx = 0;
+  let curTy = 0;
+  let curRot = 0;
   const shapes = [];
 
   for (const stmt of drawStmts) {
@@ -411,6 +449,53 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
         currentWeight = roundNum(w);
         break;
       }
+      case 'push':
+        if (stmt.args.length !== 0) return { ok: false };
+        txStack.push({ tx: curTx, ty: curTy, rot: curRot });
+        break;
+      case 'pop':
+        if (stmt.args.length !== 0 || txStack.length === 0) return { ok: false };
+        ({ tx: curTx, ty: curTy, rot: curRot } = txStack.pop());
+        break;
+      case 'translate': {
+        if (stmt.args.length !== 2) return { ok: false };
+        const dx = parseNumberLiteral(stmt.args[0]);
+        const dy = parseNumberLiteral(stmt.args[1]);
+        if (dx === null || dy === null) return { ok: false };
+        curTx += dx;
+        curTy += dy;
+        break;
+      }
+      case 'rotate': {
+        if (stmt.args.length !== 1) return { ok: false };
+        const radMatch = /^radians\s*\(\s*([^)]+)\s*\)$/.exec(stmt.args[0]);
+        if (radMatch) {
+          const deg = parseNumberLiteral(radMatch[1].trim());
+          if (deg === null) return { ok: false };
+          curRot += deg;
+        } else {
+          const rad = parseNumberLiteral(stmt.args[0]);
+          if (rad === null) return { ok: false };
+          curRot += (rad * 180) / Math.PI;
+        }
+        break;
+      }
+      case 'point': {
+        if (stmt.args.length !== 2) return { ok: false };
+        const px = parseNumberLiteral(stmt.args[0]);
+        const py = parseNumberLiteral(stmt.args[1]);
+        if (px === null || py === null) return { ok: false };
+        shapes.push({
+          id: nextShapeId(),
+          type: 'path',
+          points: [[roundNum(px + curTx), roundNum(py + curTy)]],
+          closed: false,
+          fill: null,
+          stroke: currentStroke ? [...currentStroke] : null,
+          strokeWeight: currentWeight,
+        });
+        break;
+      }
       case 'circle': {
         if (stmt.args.length !== 3) return { ok: false };
         const nums = stmt.args.map(parseNumberLiteral);
@@ -418,8 +503,8 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
         shapes.push({
           id: nextShapeId(),
           type: 'circle',
-          x: nums[0],
-          y: nums[1],
+          x: roundNum(nums[0] + curTx),
+          y: roundNum(nums[1] + curTy),
           d: Math.max(0, nums[2]),
           fill: currentFill ? [...currentFill] : null,
           stroke: currentStroke ? [...currentStroke] : null,
@@ -431,17 +516,19 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
         if (stmt.args.length !== 3 && stmt.args.length !== 4) return { ok: false };
         const nums = stmt.args.map(parseNumberLiteral);
         if (nums.some((n) => n === null)) return { ok: false };
-        shapes.push({
+        const elShape = {
           id: nextShapeId(),
           type: 'ellipse',
-          x: nums[0],
-          y: nums[1],
+          x: roundNum(nums[0] + curTx),
+          y: roundNum(nums[1] + curTy),
           w: Math.max(0, nums[2]),
           h: Math.max(0, nums[3] ?? nums[2]),
           fill: currentFill ? [...currentFill] : null,
           stroke: currentStroke ? [...currentStroke] : null,
           strokeWeight: currentWeight,
-        });
+        };
+        if (Math.abs(curRot) >= 0.05) elShape.rotation = roundNum(curRot, 1);
+        shapes.push(elShape);
         break;
       }
       case 'rect': {
@@ -457,17 +544,19 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
           y += rh;
           rh = Math.abs(rh);
         }
-        shapes.push({
+        const rectShape = {
           id: nextShapeId(),
           type: 'rect',
-          x,
-          y,
+          x: roundNum(x + curTx),
+          y: roundNum(y + curTy),
           w: rw,
           h: rh,
           fill: currentFill ? [...currentFill] : null,
           stroke: currentStroke ? [...currentStroke] : null,
           strokeWeight: currentWeight,
-        });
+        };
+        if (Math.abs(curRot) >= 0.05) rectShape.rotation = roundNum(curRot, 1);
+        shapes.push(rectShape);
         break;
       }
       case 'line': {

@@ -176,15 +176,43 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
           }
 
           if (s.type === 'circle') p.circle(s.x, s.y, s.d);
-          else if (s.type === 'ellipse') p.ellipse(s.x, s.y, s.w, s.h);
-          else if (s.type === 'rect') p.rect(s.x, s.y, s.w, s.h);
-          else if (s.type === 'path') {
-            p.beginShape();
-            var pts = s.points || [];
-            for (var j = 0; j < pts.length; j++) {
-              p.vertex(pts[j][0], pts[j][1]);
+          else if (s.type === 'ellipse') {
+            var eRot = Number(s.rotation) || 0;
+            if (Math.abs(eRot) >= 0.05) {
+              p.push();
+              p.translate(s.x, s.y);
+              p.rotate(p.radians(eRot));
+              p.ellipse(0, 0, s.w, s.h);
+              p.pop();
+            } else {
+              p.ellipse(s.x, s.y, s.w, s.h);
             }
-            p.endShape(s.closed ? p.CLOSE : undefined);
+          } else if (s.type === 'rect') {
+            var rRot = Number(s.rotation) || 0;
+            if (Math.abs(rRot) >= 0.05) {
+              p.push();
+              p.translate(s.x + s.w * 0.5, s.y + s.h * 0.5);
+              p.rotate(p.radians(rRot));
+              p.rect(-s.w * 0.5, -s.h * 0.5, s.w, s.h);
+              p.pop();
+            } else {
+              p.rect(s.x, s.y, s.w, s.h);
+            }
+          } else if (s.type === 'path') {
+            var pts = s.points || [];
+            if (pts.length === 1) {
+              if (!s.stroke) {
+                applyColor(p, 'stroke', s.fill || [255, 255, 255]);
+              }
+              p.strokeWeight(Math.max(2, s.strokeWeight != null ? s.strokeWeight : 2));
+              p.point(pts[0][0], pts[0][1]);
+            } else if (pts.length >= 2) {
+              p.beginShape();
+              for (var j = 0; j < pts.length; j++) {
+                p.vertex(pts[j][0], pts[j][1]);
+              }
+              p.endShape(s.closed ? p.CLOSE : undefined);
+            }
           }
         }
       }

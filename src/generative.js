@@ -59,22 +59,26 @@ function compactShape(s) {
     return { ...base, x: roundNum(s.x, 1), y: roundNum(s.y, 1), d: roundNum(Math.max(1, s.d || 1), 1) };
   }
   if (s.type === 'ellipse') {
-    return {
+    const out = {
       ...base,
       x: roundNum(s.x, 1),
       y: roundNum(s.y, 1),
       w: roundNum(Math.max(1, s.w || 1), 1),
       h: roundNum(Math.max(1, s.h || 1), 1),
     };
+    if (Math.abs(Number(s.rotation) || 0) >= 0.05) out.rotation = roundNum(s.rotation, 1);
+    return out;
   }
   if (s.type === 'rect') {
-    return {
+    const out = {
       ...base,
       x: roundNum(s.x, 1),
       y: roundNum(s.y, 1),
       w: roundNum(Math.max(1, s.w || 1), 1),
       h: roundNum(Math.max(1, s.h || 1), 1),
     };
+    if (Math.abs(Number(s.rotation) || 0) >= 0.05) out.rotation = roundNum(s.rotation, 1);
+    return out;
   }
   if (s.type === 'line') {
     return {
@@ -174,6 +178,7 @@ function applyPaint(item, strokeScale, alphaOverride, fillOverride) {
 }
 
 function drawUnitCentered(item, cx, cy) {
+  if (item.rotation) rotate(radians(item.rotation));
   if (item.type === "circle") {
     circle(0, 0, item.d);
   } else if (item.type === "ellipse") {
@@ -182,6 +187,10 @@ function drawUnitCentered(item, cx, cy) {
     rect(-item.w * 0.5, -item.h * 0.5, item.w, item.h);
   } else if (item.type === "line") {
     line(item.x1 - cx, item.y1 - cy, item.x2 - cx, item.y2 - cy);
+  } else if (item.type === "path" && item.points && item.points.length === 1) {
+    if (!item.stroke) stroke(shiftCol(item.fill || PALETTE[0], null));
+    strokeWeight(max(2, item.sw || 2));
+    point(0, 0);
   } else if (item.type === "path" && item.points && item.points.length >= 2) {
     beginShape();
     for (let i = 0; i < item.points.length; i++) {
@@ -204,15 +213,32 @@ function sampleShapeContour(item) {
     for (let i = 0; i < segsY; i++) pts.push([x1, lerp(y0, y1, i / segsY)]);
     for (let i = 0; i < segsX; i++) pts.push([lerp(x1, x0, i / segsX), y1]);
     for (let i = 0; i < segsY; i++) pts.push([x0, lerp(y1, y0, i / segsY)]);
+    if (item.rotation) {
+      const cx = item.x + item.w * 0.5;
+      const cy = item.y + item.h * 0.5;
+      const rad = radians(item.rotation);
+      const c = cos(rad);
+      const s = sin(rad);
+      for (let i = 0; i < pts.length; i++) {
+        const dx = pts[i][0] - cx;
+        const dy = pts[i][1] - cy;
+        pts[i] = [cx + dx * c - dy * s, cy + dx * s + dy * c];
+      }
+    }
     return { pts, closed: true };
   }
   if (item.type === "circle" || item.type === "ellipse") {
     const rx = (item.type === "circle" ? item.d : item.w) * 0.5;
     const ry = (item.type === "circle" ? item.d : item.h) * 0.5;
     const steps = max(24, round(max(rx, ry) * 0.75));
+    const rad = item.rotation ? radians(item.rotation) : 0;
+    const c = cos(rad);
+    const s = sin(rad);
     for (let i = 0; i < steps; i++) {
       const a = (TWO_PI * i) / steps;
-      pts.push([item.x + cos(a) * rx, item.y + sin(a) * ry]);
+      const lx = cos(a) * rx;
+      const ly = sin(a) * ry;
+      pts.push([item.x + lx * c - ly * s, item.y + lx * s + ly * c]);
     }
     return { pts, closed: true };
   }

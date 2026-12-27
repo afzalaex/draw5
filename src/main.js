@@ -5,17 +5,24 @@ import {
   cloneShape,
   createEmptyModel,
   createStarterModel,
+  ensureUniqueShapeIds,
   formatCssColor,
   getColorAlphaPercent,
   getCombinedBounds,
+  getRotatedRectCorners,
   getShapeBounds,
+  getShapeCenter,
   getShapeLabel,
   hexToRgb,
   hitTestShapes,
   nextShapeId,
+  normalizeAngle,
   resizeShapeByHandle,
   rgbToHex,
+  rotatePoint,
+  rotateShape,
   roundNum,
+  scaleShape,
   simplifyPoints,
   translateShape,
   withColorAlphaPercent,
@@ -136,7 +143,7 @@ function keyPressed() {
 const TOOL_HINTS = {
   select: 'Click or drag box to select · Shift+click multi-select · double-click path for points',
   pencil: 'Drag to sketch a freehand stroke',
-  pen: 'Click to place points · click start to close · Enter or double-click to finish open',
+  pen: 'Click to place points (Shift 45°) · click start to close polygon · Enter finishes even 1 pt or line',
   circle: 'Drag outward from center to draw a circle',
   ellipse: 'Drag to draw an ellipse · Shift to lock circle',
   rect: 'Drag to draw a rectangle · Shift for square',
@@ -158,6 +165,14 @@ const toggleAutoRun = document.getElementById('toggle-autorun');
 const btnModeDraw = document.getElementById('btn-mode-draw');
 const btnModeGen = document.getElementById('btn-mode-gen');
 const btnToggleSvg = document.getElementById('btn-toggle-svg');
+const btnOpenFile = document.getElementById('btn-open-file');
+const menuOpen = document.getElementById('menu-open');
+const btnOpenReplace = document.getElementById('btn-open-replace');
+const btnOpenMerge = document.getElementById('btn-open-merge');
+const fileOpenInput = document.getElementById('file-open-input');
+const dropOverlayEl = document.getElementById('drop-overlay');
+const appToastEl = document.getElementById('app-toast');
+const appToastTextEl = document.getElementById('app-toast-text');
 const btnExport = document.getElementById('btn-export');
 const menuExport = document.getElementById('menu-export');
 const btnExportJs = document.getElementById('btn-export-js');
@@ -223,6 +238,20 @@ const inspForward = document.getElementById('insp-forward');
 const inspBackward = document.getElementById('insp-backward');
 const inspDup = document.getElementById('insp-dup');
 const inspDel = document.getElementById('insp-del');
+
+const inspRotationInput = document.getElementById('insp-rotation');
+const inspScaleInput = document.getElementById('insp-scale');
+const inspRotCcw = document.getElementById('insp-rot-ccw');
+const inspRotCw = document.getElementById('insp-rot-cw');
+const inspFlipH = document.getElementById('insp-flip-h');
+const inspFlipV = document.getElementById('insp-flip-v');
+
+const penDraftBarEl = document.getElementById('pen-draft-bar');
+const penDraftCountEl = document.getElementById('pen-draft-count');
+const btnPenUndo = document.getElementById('btn-pen-undo');
+const btnPenClose = document.getElementById('btn-pen-close');
+const btnPenFinish = document.getElementById('btn-pen-finish');
+const btnPenCancel = document.getElementById('btn-pen-cancel');
 
 const layerCountEl = document.getElementById('layer-count');
 const layersListEl = document.getElementById('layers-list');
@@ -302,9 +331,11 @@ function loadInitialState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.model && Array.isArray(parsed.model.shapes)) {
+        const overlayShapes = Array.isArray(parsed.overlayShapes) ? parsed.overlayShapes : [];
+        ensureUniqueShapeIds(parsed.model.shapes, overlayShapes);
         return {
           model: parsed.model,
-          overlayShapes: Array.isArray(parsed.overlayShapes) ? parsed.overlayShapes : [],
+          overlayShapes,
           userGuides: sanitizeUserGuides(parsed.userGuides),
           showGuides: parsed.showGuides !== false,
           generativeCode:
@@ -542,6 +573,20 @@ function getDisplaySize() {
   };
 }
 
+function syncPenDraftBar() {
+  if (!penDraftBarEl) return;
+  const draft = state.mode === 'model' ? state.penDraft : null;
+  if (!draft || draft.points.length === 0) {
+    penDraftBarEl.hidden = true;
+    return;
+  }
+  const n = draft.points.length;
+  penDraftBarEl.hidden = false;
+  penDraftCountEl.textContent = `${n} ${n === 1 ? 'pt' : 'pts'}`;
+  btnPenClose.disabled = n < 3;
+  btnPenFinish.textContent = n === 1 ? 'Dot' : n === 2 ? 'Line' : 'Done';
+}
+
 function updateMeta() {
   if (state.mode === 'custom') {
     const disp = getDisplaySize();
@@ -549,6 +594,7 @@ function updateMeta() {
     toolHintEl.textContent = 'Generative sketch · edit code or click Run';
     btnDuplicate.disabled = true;
     btnDelete.disabled = true;
+    syncPenDraftBar();
     return;
   }
 
@@ -558,9 +604,13 @@ function updateMeta() {
   canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · ${count} ${count === 1 ? 'shape' : 'shapes'}${selSuffix}`;
 
   if (state.vertexEditMode) {
-    toolHintEl.textContent = 'Drag vertex handles to reshape · click outside or Esc when done';
+    toolHintEl.textContent = 'Drag vertices · click midpoint + to add · Alt+click to delete · Esc when done';
   } else if (state.penDraft) {
-    toolHintEl.textContent = `${state.penDraft.points.length} pts · click start to close · Enter to finish open · Esc to cancel`;
+    const n = state.penDraft.points.length;
+    toolHintEl.textContent =
+      n >= 3
+        ? `${n} pts · click start to close polygon · Enter to finish open · Backspace undo · Esc cancel`
+        : `${n} ${n === 1 ? 'pt' : 'pts'} · Shift snap 45° · Enter to finish ${n === 1 ? 'dot' : 'line'} · Backspace undo · Esc cancel`;
   } else {
     toolHintEl.textContent = TOOL_HINTS[state.tool] || '';
   }
@@ -573,6 +623,7 @@ function updateMeta() {
     count === 0
       ? 'Draw at least one element first to convert'
       : 'Convert your current drawing into standalone generative p5.js code';
+  syncPenDraftBar();
 }
 
 function updateFrameDimensions() {
@@ -703,6 +754,14 @@ function buildGeomField(label, value, onCommit) {
   return wrap;
 }
 
+function getSelectionRotation(shapes) {
+  if (!shapes || shapes.length === 0) return null;
+  const first = roundNum(Number(shapes[0].rotation) || 0, 1);
+  if (shapes.length === 1) return first;
+  const allMatch = shapes.every((s) => Math.abs((Number(s.rotation) || 0) - first) < 0.15);
+  return allMatch ? first : null;
+}
+
 function syncInspector() {
   // Canvas section always updated
   const w = roundNum(state.model.width, 0);
@@ -727,7 +786,7 @@ function syncInspector() {
       selected.length > 1 ? `${selected.length} selected` : getShapeLabel(shape);
     inspDel.textContent = selected.length > 1 ? `Delete (${selected.length})` : 'Delete';
     inspectorGeomEl.innerHTML = '';
-    inspectorGeomEl.hidden = selected.length > 1;
+    inspectorGeomEl.hidden = false;
     inspectorPathRow.hidden = true;
 
     if (shape) {
@@ -766,7 +825,7 @@ function syncInspector() {
         );
       } else if (shape.type === 'path') {
         const b = getShapeBounds(shape);
-        inspectorGeomEl.append(
+        const fields = [
           buildGeomField('X', b.x, (v) => {
             const dx = v - b.x;
             mutateGeom((s) => {
@@ -778,17 +837,87 @@ function syncInspector() {
             mutateGeom((s) => {
               s.points = s.points.map(([px, py]) => [px, roundNum(py + dy, 0)]);
             });
-          })
-        );
+          }),
+        ];
+        if (b.w >= 1) {
+          fields.push(
+            buildGeomField('W', b.w, (v) => {
+              const targetW = Math.max(2, v);
+              const sx = targetW / Math.max(1, b.w);
+              mutateGeom((s) => {
+                const scaled = scaleShape(s, sx, 1, b.x, b.y);
+                s.points = scaled.points;
+              });
+            })
+          );
+        }
+        if (b.h >= 1) {
+          fields.push(
+            buildGeomField('H', b.h, (v) => {
+              const targetH = Math.max(2, v);
+              const sy = targetH / Math.max(1, b.h);
+              mutateGeom((s) => {
+                const scaled = scaleShape(s, 1, sy, b.x, b.y);
+                s.points = scaled.points;
+              });
+            })
+          );
+        }
+        inspectorGeomEl.append(...fields);
       }
 
       const isPath = shape.type === 'path';
       inspectorPathRow.hidden = !isPath;
       if (isPath) {
         shapeClosedEl.checked = Boolean(shape.closed);
+        shapeClosedEl.disabled = (shape.points || []).length < 3;
         btnEditVertices.classList.toggle('active', state.vertexEditMode);
         btnEditVertices.textContent = state.vertexEditMode ? 'Done pts' : `Edit pts (${shape.points.length})`;
       }
+      if (document.activeElement !== inspRotationInput) {
+        inspRotationInput.value = String(roundNum(Number(shape.rotation) || 0, 1));
+        inspRotationInput.placeholder = '';
+        inspRotationInput.title = 'Rotation in degrees';
+      }
+    } else {
+      // Multi-selection group bounds X, Y, W, H
+      const cb = getCombinedBounds(selected);
+      const mutateGroup = (fn) => {
+        pushHistory();
+        const shapes = getActiveShapes();
+        const idSet = new Set(state.selectedIds);
+        for (let i = 0; i < shapes.length; i++) {
+          if (idSet.has(shapes[i].id)) shapes[i] = fn(shapes[i]);
+        }
+        applyActiveChange({ run: true });
+      };
+      inspectorGeomEl.append(
+        buildGeomField('X', cb.x, (v) => mutateGroup((s) => translateShape(s, v - cb.x, 0))),
+        buildGeomField('Y', cb.y, (v) => mutateGroup((s) => translateShape(s, 0, v - cb.y))),
+        buildGeomField('W', cb.w, (v) => {
+          const sx = Math.max(2, v) / Math.max(1, cb.w);
+          mutateGroup((s) => scaleShape(s, sx, 1, cb.x, cb.y));
+        }),
+        buildGeomField('H', cb.h, (v) => {
+          const sy = Math.max(2, v) / Math.max(1, cb.h);
+          mutateGroup((s) => scaleShape(s, 1, sy, cb.x, cb.y));
+        })
+      );
+      if (document.activeElement !== inspRotationInput) {
+        const sharedRot = getSelectionRotation(selected);
+        if (sharedRot !== null) {
+          inspRotationInput.value = String(sharedRot);
+          inspRotationInput.placeholder = '';
+          inspRotationInput.title = 'Rotation in degrees';
+        } else {
+          inspRotationInput.value = '';
+          inspRotationInput.placeholder = 'mix';
+          inspRotationInput.title = 'Mixed angles (enter degrees to rotate group)';
+        }
+      }
+    }
+    if (document.activeElement !== inspScaleInput) {
+      inspScaleInput.value = '100';
     }
 
     const allLines = selected.every((s) => s.type === 'line');
@@ -986,10 +1115,18 @@ function renderShapeToOverlay(shape, extraAttrs = {}) {
   switch (shape.type) {
     case 'circle':
       return createSvgEl('circle', { cx: shape.x, cy: shape.y, r: shape.d / 2, ...base });
-    case 'ellipse':
-      return createSvgEl('ellipse', { cx: shape.x, cy: shape.y, rx: shape.w / 2, ry: shape.h / 2, ...base });
-    case 'rect':
-      return createSvgEl('rect', { x: shape.x, y: shape.y, width: shape.w, height: shape.h, ...base });
+    case 'ellipse': {
+      const rot = Number(shape.rotation) || 0;
+      const tf = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${shape.x} ${shape.y})` } : {};
+      return createSvgEl('ellipse', { cx: shape.x, cy: shape.y, rx: shape.w / 2, ry: shape.h / 2, ...tf, ...base });
+    }
+    case 'rect': {
+      const rot = Number(shape.rotation) || 0;
+      const cx = shape.x + shape.w / 2;
+      const cy = shape.y + shape.h / 2;
+      const tf = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${cx} ${cy})` } : {};
+      return createSvgEl('rect', { x: shape.x, y: shape.y, width: shape.w, height: shape.h, ...tf, ...base });
+    }
     case 'line':
       return createSvgEl('line', {
         x1: shape.x1,
@@ -1000,7 +1137,20 @@ function renderShapeToOverlay(shape, extraAttrs = {}) {
         fill: 'none',
       });
     case 'path': {
-      const pts = (shape.points || []).map(([x, y]) => `${x},${y}`).join(' ');
+      const rawPts = shape.points || [];
+      if (rawPts.length === 1) {
+        const [px, py] = rawPts[0];
+        const dotColor = shape.stroke ? stroke : formatCssColor(shape.fill || [255, 255, 255]);
+        return createSvgEl('circle', {
+          cx: px,
+          cy: py,
+          r: Math.max(1.5, (shape.strokeWeight ?? 2) / 2),
+          fill: dotColor,
+          stroke: 'none',
+          ...extraAttrs,
+        });
+      }
+      const pts = rawPts.map(([x, y]) => `${x},${y}`).join(' ');
       return createSvgEl(shape.closed ? 'polygon' : 'polyline', { points: pts, ...base });
     }
     default:
@@ -1437,18 +1587,174 @@ function renderHandleSquare(cx, cy, cursor, dataAttrs = {}, accent = false) {
   return el;
 }
 
+function renderRotateBadge(text, x, y) {
+  const scale = getOverlayStrokeScale();
+  const fontSize = roundNum(11 / scale, 1);
+  const padX = roundNum(6 / scale, 1);
+  const h = roundNum(18 / scale, 1);
+  const w = roundNum(Math.max(36 / scale, (text.length * 6.8) / scale + padX * 2), 1);
+  const { width: cw, height: ch } = getDisplaySize();
+  const bx = Math.max(4 / scale, Math.min(cw - w - 4 / scale, x - w / 2));
+  const by = Math.max(4 / scale, Math.min(ch - h - 4 / scale, y));
+  overlayEl.appendChild(
+    createSvgEl('rect', {
+      x: bx,
+      y: by,
+      width: w,
+      height: h,
+      fill: '#000000',
+      stroke: '#e0475b',
+      'stroke-width': roundNum(1 / scale, 2),
+      'pointer-events': 'none',
+    })
+  );
+  const label = createSvgEl('text', {
+    x: bx + w / 2,
+    y: by + h * 0.68,
+    fill: '#ffffff',
+    'font-size': fontSize,
+    'font-family': 'JetBrains Mono, ui-monospace, monospace',
+    'text-anchor': 'middle',
+    'pointer-events': 'none',
+  });
+  label.textContent = text;
+  overlayEl.appendChild(label);
+}
+
+function renderTransformBox({ x, y, w, h, cx, cy, rot = 0, isGroup = false }) {
+  const scale = getOverlayStrokeScale();
+  const sz = getHandleSize();
+  const stemLen = roundNum(22 / scale, 1);
+  const rotHandleR = roundNum(sz * 0.56, 2);
+  const grpAttrs = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${cx} ${cy})` } : {};
+  const g = createSvgEl('g', grpAttrs);
+
+  g.appendChild(
+    createSvgEl('rect', {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: 'none',
+      stroke: '#000000',
+      'stroke-width': roundNum(2.4 / scale, 2),
+      'pointer-events': 'none',
+    })
+  );
+  g.appendChild(
+    createSvgEl('rect', {
+      x,
+      y,
+      width: w,
+      height: h,
+      fill: 'none',
+      stroke: '#ffffff',
+      'stroke-width': roundNum(1.2 / scale, 2),
+      'stroke-dasharray': `${roundNum(5 / scale, 1)} ${roundNum(4 / scale, 1)}`,
+      'pointer-events': 'none',
+    })
+  );
+
+  // Rotate handle stem + lollipop circle (auto-flips below bottom edge if clipped near top)
+  const topMidX = x + w / 2;
+  const [, worldTopY] = rot ? rotatePoint(topMidX, y - stemLen - rotHandleR, cx, cy, rot) : [topMidX, y - stemLen - rotHandleR];
+  const flipDown = !rot && worldTopY < rotHandleR + 4 / scale;
+  const stemY1 = flipDown ? y + h : y;
+  const stemY2 = flipDown ? y + h + stemLen : y - stemLen;
+
+  g.appendChild(
+    createSvgEl('line', {
+      x1: topMidX,
+      y1: stemY1,
+      x2: topMidX,
+      y2: stemY2,
+      stroke: '#000000',
+      'stroke-width': roundNum(2.4 / scale, 2),
+      'pointer-events': 'none',
+    })
+  );
+  g.appendChild(
+    createSvgEl('line', {
+      x1: topMidX,
+      y1: stemY1,
+      x2: topMidX,
+      y2: stemY2,
+      stroke: '#ffffff',
+      'stroke-width': roundNum(1.2 / scale, 2),
+      'pointer-events': 'none',
+    })
+  );
+  g.appendChild(
+    createSvgEl('circle', {
+      cx: topMidX,
+      cy: stemY2,
+      r: rotHandleR,
+      fill: '#e0475b',
+      stroke: '#ffffff',
+      'stroke-width': roundNum(sz * 0.2, 2),
+      style: 'cursor: grab',
+      'data-handle': 'rotate',
+      ...(isGroup ? { 'data-group-handle': '1' } : {}),
+    })
+  );
+
+  const handles = [
+    ['nw', x, y, 'nwse-resize'],
+    ['n', x + w / 2, y, 'ns-resize'],
+    ['ne', x + w, y, 'nesw-resize'],
+    ['e', x + w, y + h / 2, 'ew-resize'],
+    ['se', x + w, y + h, 'nwse-resize'],
+    ['s', x + w / 2, y + h, 'ns-resize'],
+    ['sw', x, y + h, 'nesw-resize'],
+    ['w', x, y + h / 2, 'ew-resize'],
+  ];
+  for (const [key, hx, hy, cur] of handles) {
+    const attrs = { 'data-handle': key };
+    if (isGroup) attrs['data-group-handle'] = '1';
+    g.appendChild(renderHandleSquare(hx, hy, cur, attrs));
+  }
+
+  overlayEl.appendChild(g);
+}
+
 function renderSelectionHandles(shape) {
   if (state.vertexEditMode && shape.type === 'path') {
     const pts = shape.points || [];
-    const pathEl = createSvgEl(shape.closed ? 'polygon' : 'polyline', {
-      points: pts.map(([x, y]) => `${x},${y}`).join(' '),
-      fill: 'none',
-      stroke: '#e0475b',
-      'stroke-width': 1.5,
-      'stroke-dasharray': '4 3',
-      'pointer-events': 'none',
-    });
-    overlayEl.appendChild(pathEl);
+    const scale = getOverlayStrokeScale();
+    if (pts.length >= 2) {
+      const pathEl = createSvgEl(shape.closed ? 'polygon' : 'polyline', {
+        points: pts.map(([x, y]) => `${x},${y}`).join(' '),
+        fill: 'none',
+        stroke: '#e0475b',
+        'stroke-width': roundNum(1.5 / scale, 2),
+        'stroke-dasharray': `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`,
+        'pointer-events': 'none',
+      });
+      overlayEl.appendChild(pathEl);
+
+      // Midpoint + handles to insert new vertices along any segment
+      const segCount = shape.closed ? pts.length : pts.length - 1;
+      const midR = roundNum(4.5 / scale, 2);
+      for (let i = 0; i < segCount; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / scale) continue;
+        const mx = (a[0] + b[0]) / 2;
+        const my = (a[1] + b[1]) / 2;
+        overlayEl.appendChild(
+          createSvgEl('circle', {
+            cx: mx,
+            cy: my,
+            r: midR,
+            fill: '#000000',
+            stroke: '#e0475b',
+            'stroke-width': roundNum(1.2 / scale, 2),
+            style: 'cursor: copy',
+            'data-insert-edge': String(i),
+          })
+        );
+      }
+    }
 
     for (let i = 0; i < pts.length; i++) {
       overlayEl.appendChild(
@@ -1482,70 +1788,131 @@ function renderSelectionHandles(shape) {
     return;
   }
 
-  const b = getShapeBounds(shape);
   const pad = 6;
-  const x = b.x - pad;
-  const y = b.y - pad;
-  const w = Math.max(12, b.w + pad * 2);
-  const h = Math.max(12, b.h + pad * 2);
-
-  overlayEl.appendChild(
-    createSvgEl('rect', {
-      x,
-      y,
-      width: w,
-      height: h,
-      fill: 'none',
-      stroke: '#000000',
-      'stroke-width': 2.5,
-      'pointer-events': 'none',
-    })
-  );
-
-  overlayEl.appendChild(
-    createSvgEl('rect', {
-      x,
-      y,
-      width: w,
-      height: h,
-      fill: 'none',
-      stroke: '#ffffff',
-      'stroke-width': 1.25,
-      'stroke-dasharray': '5 4',
-      'pointer-events': 'none',
-    })
-  );
-
-  const corners = [
-    ['nw', x, y, 'nwse-resize'],
-    ['ne', x + w, y, 'nesw-resize'],
-    ['se', x + w, y + h, 'nwse-resize'],
-    ['sw', x, y + h, 'nesw-resize'],
-  ];
-  for (const [key, cx, cy, cur] of corners) {
-    overlayEl.appendChild(renderHandleSquare(cx, cy, cur, { 'data-handle': key }));
+  if (shape.type === 'rect') {
+    const cx = shape.x + shape.w / 2;
+    const cy = shape.y + shape.h / 2;
+    renderTransformBox({
+      x: shape.x - pad,
+      y: shape.y - pad,
+      w: Math.max(12, shape.w + pad * 2),
+      h: Math.max(12, shape.h + pad * 2),
+      cx,
+      cy,
+      rot: Number(shape.rotation) || 0,
+    });
+    return;
   }
+  if (shape.type === 'ellipse') {
+    renderTransformBox({
+      x: shape.x - shape.w / 2 - pad,
+      y: shape.y - shape.h / 2 - pad,
+      w: Math.max(12, shape.w + pad * 2),
+      h: Math.max(12, shape.h + pad * 2),
+      cx: shape.x,
+      cy: shape.y,
+      rot: Number(shape.rotation) || 0,
+    });
+    return;
+  }
+
+  const b = getShapeBounds(shape);
+  renderTransformBox({
+    x: b.x - pad,
+    y: b.y - pad,
+    w: Math.max(12, b.w + pad * 2),
+    h: Math.max(12, b.h + pad * 2),
+    cx: b.x + b.w / 2,
+    cy: b.y + b.h / 2,
+    rot: 0,
+  });
 }
 
 function renderPenDraft() {
   const draft = state.penDraft;
   if (!draft || draft.points.length === 0) return;
 
-  const pts = draft.points.slice();
-  if (draft.hover) pts.push([draft.hover.x, draft.hover.y]);
-
-  overlayEl.appendChild(
-    createSvgEl('polyline', {
-      points: pts.map(([x, y]) => `${x},${y}`).join(' '),
-      fill: 'none',
-      stroke: '#e0475b',
-      'stroke-width': 2,
-      'stroke-dasharray': '5 4',
-      'pointer-events': 'none',
-    })
-  );
-
+  const scale = getOverlayStrokeScale();
   const sz = getHandleSize();
+  const strokeCol = state.style.strokeEnabled ? state.style.strokeHex : '#ffffff';
+  const fillCol = state.style.fillEnabled ? hexToRgb(state.style.fillHex) : null;
+  const sw = Math.max(1, Number(state.style.strokeWeight) || 2);
+  const first = draft.points[0];
+  const isClosing = Boolean(draft.closingHover && draft.points.length >= 3);
+
+  // Live fill preview when 3+ points and fill is enabled
+  if (draft.points.length >= 3 && fillCol) {
+    const previewPts = isClosing || !draft.hover ? draft.points : [...draft.points, [draft.hover.x, draft.hover.y]];
+    overlayEl.appendChild(
+      createSvgEl('polygon', {
+        points: previewPts.map(([x, y]) => `${x},${y}`).join(' '),
+        fill: formatCssColor([fillCol[0], fillCol[1], fillCol[2], 72]),
+        stroke: 'none',
+        'pointer-events': 'none',
+      })
+    );
+  }
+
+  // Placed segments in real stroke color/weight so the user sees live ink immediately
+  if (draft.points.length >= 2) {
+    overlayEl.appendChild(
+      createSvgEl('polyline', {
+        points: draft.points.map(([x, y]) => `${x},${y}`).join(' '),
+        fill: 'none',
+        stroke: strokeCol,
+        'stroke-width': sw,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        'pointer-events': 'none',
+      })
+    );
+  } else {
+    // Even a single placed anchor renders a visible live dot immediately
+    overlayEl.appendChild(
+      createSvgEl('circle', {
+        cx: first[0],
+        cy: first[1],
+        r: Math.max(2, sw / 2),
+        fill: strokeCol,
+        stroke: 'none',
+        'pointer-events': 'none',
+      })
+    );
+  }
+
+  // Rubber-band preview segment to cursor (snaps to start anchor when closing)
+  if (draft.hover) {
+    const last = draft.points[draft.points.length - 1];
+    const target = isClosing ? first : [draft.hover.x, draft.hover.y];
+    overlayEl.appendChild(
+      createSvgEl('line', {
+        x1: last[0],
+        y1: last[1],
+        x2: target[0],
+        y2: target[1],
+        stroke: '#e0475b',
+        'stroke-width': roundNum(1.6 / scale, 2),
+        'stroke-dasharray': `${roundNum(5 / scale, 1)} ${roundNum(4 / scale, 1)}`,
+        'pointer-events': 'none',
+      })
+    );
+  }
+
+  // Illustrator-style closing ring around anchor #0 when ready/hovering to close
+  if (isClosing) {
+    overlayEl.appendChild(
+      createSvgEl('circle', {
+        cx: first[0],
+        cy: first[1],
+        r: roundNum(sz * 1.15, 2),
+        fill: 'rgba(224, 71, 91, 0.2)',
+        stroke: '#e0475b',
+        'stroke-width': roundNum(1.8 / scale, 2),
+        'pointer-events': 'none',
+      })
+    );
+  }
+
   for (let i = 0; i < draft.points.length; i++) {
     const [px, py] = draft.points[i];
     const isStart = i === 0 && draft.points.length >= 3;
@@ -1557,7 +1924,7 @@ function renderPenDraft() {
         height: sz,
         fill: isStart ? '#e0475b' : '#ffffff',
         stroke: '#000000',
-        'stroke-width': 1.5,
+        'stroke-width': roundNum(1.5 / scale, 2),
         'pointer-events': 'none',
       })
     );
@@ -1575,7 +1942,7 @@ function renderGroupSelectionBox(shapes) {
         width: Math.max(8, b.w + pad * 2),
         height: Math.max(8, b.h + pad * 2),
         fill: 'none',
-        stroke: 'rgba(224, 71, 91, 0.75)',
+        stroke: 'rgba(224, 71, 91, 0.65)',
         'stroke-width': 1,
         'pointer-events': 'none',
       })
@@ -1583,35 +1950,16 @@ function renderGroupSelectionBox(shapes) {
   }
   const cb = getCombinedBounds(shapes);
   const pad = 6;
-  const x = cb.x - pad;
-  const y = cb.y - pad;
-  const w = Math.max(12, cb.w + pad * 2);
-  const h = Math.max(12, cb.h + pad * 2);
-  overlayEl.appendChild(
-    createSvgEl('rect', {
-      x,
-      y,
-      width: w,
-      height: h,
-      fill: 'none',
-      stroke: '#000000',
-      'stroke-width': 2.5,
-      'pointer-events': 'none',
-    })
-  );
-  overlayEl.appendChild(
-    createSvgEl('rect', {
-      x,
-      y,
-      width: w,
-      height: h,
-      fill: 'none',
-      stroke: '#ffffff',
-      'stroke-width': 1.25,
-      'stroke-dasharray': '5 4',
-      'pointer-events': 'none',
-    })
-  );
+  renderTransformBox({
+    x: cb.x - pad,
+    y: cb.y - pad,
+    w: Math.max(12, cb.w + pad * 2),
+    h: Math.max(12, cb.h + pad * 2),
+    cx: cb.x + cb.w / 2,
+    cy: cb.y + cb.h / 2,
+    rot: 0,
+    isGroup: true,
+  });
 }
 
 function renderMarquee(marquee) {
@@ -1674,11 +2022,46 @@ function renderOverlay() {
       renderGroupSelectionBox(state.drag.previewShapes);
     }
     return;
+  } else if (state.drag?.kind === 'rotate' && state.drag.previewShapes) {
+    for (const ps of state.drag.previewShapes) {
+      const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
+      if (ghost) overlayEl.appendChild(ghost);
+    }
+    if (state.drag.previewShapes.length === 1) {
+      renderSelectionHandles(state.drag.previewShapes[0]);
+    } else {
+      renderGroupSelectionBox(state.drag.previewShapes);
+    }
+    renderRotateBadge(`${roundNum(state.drag.displayAngle ?? 0, 1)}°`, state.drag.pivot.x, state.drag.pivot.y - 12);
+    return;
+  } else if (state.drag?.kind === 'groupResize' && state.drag.previewShapes) {
+    for (const ps of state.drag.previewShapes) {
+      const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
+      if (ghost) overlayEl.appendChild(ghost);
+    }
+    renderGroupSelectionBox(state.drag.previewShapes);
+    const gb = getCombinedBounds(state.drag.previewShapes);
+    renderRotateBadge(`${roundNum(gb.w, 0)} × ${roundNum(gb.h, 0)}`, gb.x + gb.w / 2, gb.y + gb.h + 14);
+    return;
   } else if ((state.drag?.kind === 'resize' || state.drag?.kind === 'vertex') && state.drag.previewShape) {
     const ghost = renderShapeToOverlay(state.drag.previewShape, { opacity: 0.88 });
     if (ghost) overlayEl.appendChild(ghost);
     renderSmartGuides();
     renderSelectionHandles(state.drag.previewShape);
+    if (state.drag.kind === 'resize') {
+      const s = state.drag.previewShape;
+      const b = getShapeBounds(s);
+      const text =
+        s.type === 'line'
+          ? `${roundNum(Math.hypot(s.x2 - s.x1, s.y2 - s.y1), 0)} px`
+          : s.type === 'circle'
+          ? `Ø ${roundNum(s.d, 0)}`
+          : `${roundNum(s.type === 'rect' || s.type === 'ellipse' ? s.w : b.w, 0)} × ${roundNum(
+              s.type === 'rect' || s.type === 'ellipse' ? s.h : b.h,
+              0
+            )}`;
+      renderRotateBadge(text, b.x + b.w / 2, b.y + b.h + 14);
+    }
     return;
   } else if (state.drag?.kind === 'marquee') {
     renderMarquee(state.drag);
@@ -2071,10 +2454,34 @@ function buildDraftShape(tool, start, curr, points, style, shiftKey = false) {
   return null;
 }
 
+function snapPenPoint(last, pt, shiftKey) {
+  if (!shiftKey || !last) return pt;
+  const dx = pt.x - last[0];
+  const dy = pt.y - last[1];
+  const dist = Math.hypot(dx, dy);
+  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  return {
+    x: roundNum(last[0] + Math.cos(angle) * dist, 0),
+    y: roundNum(last[1] + Math.sin(angle) * dist, 0),
+  };
+}
+
+function undoPenPoint() {
+  if (!state.penDraft) return;
+  if (state.penDraft.points.length <= 1) {
+    state.penDraft = null;
+  } else {
+    state.penDraft.points.pop();
+    state.penDraft.closingHover = false;
+  }
+  updateMeta();
+  renderOverlay();
+}
+
 function finishPenDraft({ closed = false } = {}) {
   const draft = state.penDraft;
   state.penDraft = null;
-  const minPts = closed ? 3 : 2;
+  const minPts = closed ? 3 : 1;
   if (!draft || draft.points.length < minPts) {
     updateMeta();
     renderOverlay();
@@ -2088,7 +2495,7 @@ function finishPenDraft({ closed = false } = {}) {
     id: nextShapeId(),
     type: 'path',
     points: draft.points,
-    closed,
+    closed: Boolean(closed && draft.points.length >= 3),
     ...style,
   };
   pushHistory();
@@ -2130,16 +2537,57 @@ function onGuideWindowUp(event) {
 overlayEl.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || state.mode === 'custom') return;
 
-  // Direct handle hit check (vertex or resize handle take priority over guides)
-  const vertexAttr = event.target?.getAttribute?.('data-vertex-index');
-  if (vertexAttr !== null && vertexAttr !== undefined) {
+  // Direct handle hit check (vertex insert/edit or transform handles take priority over guides)
+  const insertEdgeAttr = event.target?.getAttribute?.('data-insert-edge');
+  if (insertEdgeAttr !== null && insertEdgeAttr !== undefined) {
     const selected = getSelectedShape();
-    if (selected && selected.type === 'path') {
+    if (selected && selected.type === 'path' && (selected.points || []).length >= 2) {
+      const edgeIdx = Number(insertEdgeAttr);
+      const a = selected.points[edgeIdx];
+      const b = selected.points[(edgeIdx + 1) % selected.points.length];
+      const mx = roundNum((a[0] + b[0]) / 2, 0);
+      const my = roundNum((a[1] + b[1]) / 2, 0);
+      const nextPts = selected.points.map((p) => [...p]);
+      nextPts.splice(edgeIdx + 1, 0, [mx, my]);
+      const inserted = { ...selected, points: nextPts };
+      pushHistory();
+      const shapes = getActiveShapes();
+      const idx = shapes.findIndex((s) => s.id === selected.id);
+      if (idx !== -1) shapes[idx] = inserted;
       overlayEl.setPointerCapture(event.pointerId);
       state.drag = {
         kind: 'vertex',
         pointerId: event.pointerId,
-        index: Number(vertexAttr),
+        index: edgeIdx + 1,
+        origShape: inserted,
+        previewShape: inserted,
+        moved: true,
+      };
+      renderOverlay();
+      return;
+    }
+  }
+
+  const vertexAttr = event.target?.getAttribute?.('data-vertex-index');
+  if (vertexAttr !== null && vertexAttr !== undefined) {
+    const selected = getSelectedShape();
+    if (selected && selected.type === 'path') {
+      const vIdx = Number(vertexAttr);
+      if (event.altKey && (selected.points || []).length > 1) {
+        pushHistory();
+        const nextPts = selected.points.filter((_, i) => i !== vIdx);
+        const updated = { ...selected, points: nextPts, closed: nextPts.length >= 3 ? selected.closed : false };
+        const shapes = getActiveShapes();
+        const idx = shapes.findIndex((s) => s.id === selected.id);
+        if (idx !== -1) shapes[idx] = updated;
+        applyActiveChange({ previewShape: updated });
+        return;
+      }
+      overlayEl.setPointerCapture(event.pointerId);
+      state.drag = {
+        kind: 'vertex',
+        pointerId: event.pointerId,
+        index: vIdx,
         origShape: selected,
         previewShape: selected,
         moved: false,
@@ -2150,9 +2598,47 @@ overlayEl.addEventListener('pointerdown', (event) => {
 
   const handleAttr = event.target?.getAttribute?.('data-handle');
   if (handleAttr) {
-    const selected = getSelectedShape();
-    if (selected) {
+    const selectedShapes = getSelectedShapes();
+    const isGroup = selectedShapes.length > 1;
+    if (selectedShapes.length > 0) {
       overlayEl.setPointerCapture(event.pointerId);
+      const pt = getCanvasCoords(event, { applySnap: false });
+      if (handleAttr === 'rotate') {
+        const cb = getCombinedBounds(selectedShapes);
+        const pivot =
+          selectedShapes.length === 1
+            ? getShapeCenter(selectedShapes[0])
+            : { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 };
+        const startAngle = (Math.atan2(pt.y - pivot.y, pt.x - pivot.x) * 180) / Math.PI;
+        const baseRot = getSelectionRotation(selectedShapes) ?? 0;
+        overlayEl.style.cursor = 'grabbing';
+        state.drag = {
+          kind: 'rotate',
+          pointerId: event.pointerId,
+          origShapes: selectedShapes.map(cloneShape),
+          previewShapes: selectedShapes.map(cloneShape),
+          pivot,
+          startAngle,
+          baseRot,
+          displayAngle: baseRot,
+          moved: false,
+        };
+        return;
+      }
+      if (isGroup) {
+        const origBounds = getCombinedBounds(selectedShapes);
+        state.drag = {
+          kind: 'groupResize',
+          pointerId: event.pointerId,
+          handle: handleAttr,
+          origShapes: selectedShapes.map(cloneShape),
+          previewShapes: selectedShapes.map(cloneShape),
+          origBounds,
+          moved: false,
+        };
+        return;
+      }
+      const selected = selectedShapes[0];
       state.drag = {
         kind: 'resize',
         pointerId: event.pointerId,
@@ -2202,25 +2688,28 @@ overlayEl.addEventListener('pointerdown', (event) => {
     }
   }
 
-  // Pen tool click-to-place anchor points (click start point to close)
+  // Pen tool click-to-place anchor points (click start point to close polygon; Shift snaps 45°)
   if (state.tool === 'pen') {
-    const pt = getCanvasCoords(event, { applySnap: true });
+    const rawPt = getCanvasCoords(event, { applySnap: true });
     if (!state.penDraft) {
       clearSelection();
-      state.penDraft = { points: [[pt.x, pt.y]], hover: pt };
+      state.penDraft = { points: [[rawPt.x, rawPt.y]], hover: rawPt, closingHover: false };
       updateMeta();
       renderOverlay();
       return;
     }
     const first = state.penDraft.points[0];
-    if (state.penDraft.points.length >= 3 && Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14) {
+    if (state.penDraft.points.length >= 3 && Math.hypot(rawPt.x - first[0], rawPt.y - first[1]) <= 16) {
       finishPenDraft({ closed: true });
       return;
     }
     const last = state.penDraft.points[state.penDraft.points.length - 1];
+    const pt = snapPenPoint(last, rawPt, event.shiftKey);
     if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 2) {
       state.penDraft.points.push([pt.x, pt.y]);
     }
+    state.penDraft.hover = pt;
+    state.penDraft.closingHover = false;
     updateMeta();
     renderOverlay();
     return;
@@ -2322,12 +2811,25 @@ overlayEl.addEventListener('dblclick', (event) => {
   }
 });
 
+overlayEl.addEventListener('contextmenu', (event) => {
+  if (state.tool === 'pen' && state.penDraft) {
+    event.preventDefault();
+    undoPenPoint();
+  }
+});
+
 overlayEl.addEventListener('pointermove', (event) => {
   const rawPt = getCanvasCoords(event, { applySnap: false });
   cursorCoordsEl.textContent = `x: ${rawPt.x}, y: ${rawPt.y}`;
 
   if (state.penDraft) {
-    state.penDraft.hover = getCanvasCoords(event, { applySnap: true });
+    const snapPt = getCanvasCoords(event, { applySnap: true });
+    const first = state.penDraft.points[0];
+    const last = state.penDraft.points[state.penDraft.points.length - 1];
+    const nearClose =
+      state.penDraft.points.length >= 3 && Math.hypot(snapPt.x - first[0], snapPt.y - first[1]) <= 16;
+    state.penDraft.closingHover = nearClose;
+    state.penDraft.hover = nearClose ? { x: first[0], y: first[1] } : snapPenPoint(last, snapPt, event.shiftKey);
     renderOverlay();
     return;
   }
@@ -2371,9 +2873,56 @@ overlayEl.addEventListener('pointermove', (event) => {
     return;
   }
 
+  if (state.drag.kind === 'rotate') {
+    const currAngle = (Math.atan2(rawPt.y - state.drag.pivot.y, rawPt.x - state.drag.pivot.x) * 180) / Math.PI;
+    let delta = currAngle - state.drag.startAngle;
+    if (event.shiftKey) {
+      delta = Math.round(delta / 15) * 15;
+    }
+    state.drag.moved = Math.abs(delta) >= 0.1 || state.drag.moved;
+    state.drag.displayAngle = normalizeAngle(state.drag.baseRot + delta);
+    state.drag.previewShapes = state.drag.origShapes.map((s) =>
+      rotateShape(s, delta, state.drag.pivot.x, state.drag.pivot.y)
+    );
+    renderOverlay();
+    return;
+  }
+
+  if (state.drag.kind === 'groupResize') {
+    const pt = getCanvasCoords(event, { applySnap: true });
+    const b = state.drag.origBounds;
+    const h = state.drag.handle;
+    const hasW = h.includes('w');
+    const hasE = h.includes('e');
+    const hasN = h.includes('n');
+    const hasS = h.includes('s');
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    const anchorX = event.altKey ? cx : hasW ? b.x + b.w : hasE ? b.x : cx;
+    const anchorY = event.altKey ? cy : hasN ? b.y + b.h : hasS ? b.y : cy;
+    const origW = Math.max(1, b.w);
+    const origH = Math.max(1, b.h);
+    let sx = hasE || hasW ? Math.max(0.08, Math.abs(pt.x - anchorX) / (event.altKey ? origW / 2 : origW)) : 1;
+    let sy = hasN || hasS ? Math.max(0.08, Math.abs(pt.y - anchorY) / (event.altKey ? origH / 2 : origH)) : 1;
+    if (event.shiftKey && (hasE || hasW) && (hasN || hasS)) {
+      const uni = Math.max(sx, sy);
+      sx = uni;
+      sy = uni;
+    }
+    const signX = !event.altKey && (hasE || hasW) ? ((pt.x < anchorX ? -1 : 1) * (hasW ? -1 : 1)) : 1;
+    const signY = !event.altKey && (hasN || hasS) ? ((pt.y < anchorY ? -1 : 1) * (hasN ? -1 : 1)) : 1;
+    state.drag.moved = true;
+    state.drag.previewShapes = state.drag.origShapes.map((s) =>
+      scaleShape(s, sx * signX, sy * signY, anchorX, anchorY)
+    );
+    renderOverlay();
+    return;
+  }
+
   if (state.drag.kind === 'resize') {
     let pt = getCanvasCoords(event, { applySnap: true });
-    if (state.showGuides && !state.snapToGrid && !event.altKey) {
+    const unrotated = !(Number(state.drag.origShape.rotation) || 0);
+    if (unrotated && state.showGuides && !state.snapToGrid && !event.altKey) {
       const snapped = snapPointToGuides(pt, [state.drag.origShape.id]);
       pt = { x: snapped.x, y: snapped.y };
       state.smartGuides = snapped.guides;
@@ -2383,6 +2932,7 @@ overlayEl.addEventListener('pointermove', (event) => {
     state.drag.moved = true;
     state.drag.previewShape = resizeShapeByHandle(state.drag.origShape, state.drag.handle, pt, {
       shiftKey: event.shiftKey,
+      altKey: event.altKey,
     });
     renderOverlay();
     return;
@@ -2489,7 +3039,8 @@ function finishDrag(event) {
     return;
   }
 
-  if (drag.kind === 'move') {
+  if (drag.kind === 'move' || drag.kind === 'rotate' || drag.kind === 'groupResize') {
+    overlayEl.style.cursor = '';
     if (drag.moved && drag.previewShapes?.length) {
       pushHistory();
       const shapes = getActiveShapes();
@@ -2564,6 +3115,8 @@ overlayEl.addEventListener('pointerleave', () => {
 function closeAllMenus() {
   menuExport.hidden = true;
   btnExport.setAttribute('aria-expanded', 'false');
+  menuOpen.hidden = true;
+  btnOpenFile.setAttribute('aria-expanded', 'false');
 }
 
 function toggleMenu(btn, menu) {
@@ -2572,6 +3125,11 @@ function toggleMenu(btn, menu) {
   menu.hidden = !willOpen;
   btn.setAttribute('aria-expanded', String(willOpen));
 }
+
+btnOpenFile.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleMenu(btnOpenFile, menuOpen);
+});
 
 btnExport.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -2585,8 +3143,10 @@ document.addEventListener('click', (e) => {
 });
 
 function setTool(tool) {
+  if (tool !== 'pen' && state.penDraft && state.penDraft.points.length >= 1) {
+    finishPenDraft({ closed: false });
+  }
   state.tool = tool;
-  if (tool !== 'pen') state.penDraft = null;
   for (const btn of toolButtons) {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   }
@@ -2972,6 +3532,180 @@ btnExportPng.addEventListener('click', async () => {
   }
 });
 
+// ── File Open, Import & Drag-and-Drop (.svg / .js) ───────────────
+let toastTimer = null;
+let pendingFileMerge = false;
+let dragDepth = 0;
+
+function showToast(message, variant = 'synced', durationMs = 3600) {
+  if (!appToastEl || !appToastTextEl) return;
+  appToastTextEl.textContent = message;
+  appToastEl.classList.remove('is-custom', 'is-error');
+  if (variant === 'custom') appToastEl.classList.add('is-custom');
+  else if (variant === 'error') appToastEl.classList.add('is-error');
+  appToastEl.hidden = false;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    appToastEl.hidden = true;
+    toastTimer = null;
+  }, durationMs);
+}
+
+function openFilePicker({ merge = false } = {}) {
+  closeAllMenus();
+  pendingFileMerge = Boolean(merge);
+  fileOpenInput.value = '';
+  fileOpenInput.click();
+}
+
+function openGenerativeCode(code, label) {
+  state.generativeCode = code;
+  state.mode = 'custom';
+  state.customCanvasSize = null;
+  state.overlayShapes = [];
+  clearSelection();
+  state.penDraft = null;
+  jsEditor.setValue(code, { silent: true });
+  setBadge(svgBadgeEl, 'Paused', 'custom');
+  updateFrameDimensions();
+  syncStyleControlsFromSelection();
+  updateMeta();
+  setSyncStatus();
+  persistState();
+  runSketch(code);
+  showToast(`Generative JS detected (${label}). Opened in Generative mode.`, 'custom', 5000);
+}
+
+function applyImportedModel(imported, filename, sourceKind, merge) {
+  const incomingShapes = imported.shapes || [];
+  if (merge) {
+    if (incomingShapes.length === 0) {
+      showToast(`No shapes found in ${filename}.`, 'error');
+      return;
+    }
+    ensureUniqueShapeIds(state.model.shapes, incomingShapes);
+    pushHistory();
+    state.model.shapes.push(...incomingShapes);
+    state.vertexEditMode = false;
+    state.penDraft = null;
+    setSelection(incomingShapes.map((s) => s.id));
+    applyModelChange({ run: true });
+    showToast(`Added ${incomingShapes.length} ${incomingShapes.length === 1 ? 'shape' : 'shapes'} from ${filename}.`);
+    return;
+  }
+
+  ensureUniqueShapeIds(incomingShapes);
+  pushHistory();
+  state.model = imported;
+  state.vertexEditMode = false;
+  state.penDraft = null;
+  clearSelection();
+  applyModelChange({ run: true });
+  const converted = sourceKind === 'svg' ? 'sketch.js' : 'sketch.svg';
+  showToast(`Opened ${filename} and synced ${converted}.`);
+}
+
+async function handleUploadedFile(file, { merge = false } = {}) {
+  if (!file) return;
+  const name = file.name || 'file';
+  const lower = name.toLowerCase();
+  const isSvgExt = lower.endsWith('.svg') || file.type === 'image/svg+xml';
+  const isJsExt =
+    lower.endsWith('.js') ||
+    lower.endsWith('.mjs') ||
+    lower.endsWith('.p5') ||
+    file.type.includes('javascript');
+
+  let text = '';
+  try {
+    text = await file.text();
+  } catch (_) {
+    showToast(`Could not read ${name}.`, 'error');
+    return;
+  }
+
+  const trimmed = text.trimStart();
+  const looksSvg = isSvgExt || (!isJsExt && (trimmed.startsWith('<svg') || trimmed.startsWith('<?xml')));
+  const looksJs = isJsExt || (!looksSvg && /(^|\s)(function\s+(setup|draw)|createCanvas|const\s|let\s)/.test(text));
+
+  if (!looksSvg && !looksJs) {
+    showToast(`Unsupported file type (${name}). Upload an .svg or .js file.`, 'error', 4200);
+    return;
+  }
+
+  if (looksSvg) {
+    const parsed = svgToModel(text, {
+      width: state.model.width,
+      height: state.model.height,
+    });
+    if (!parsed.ok) {
+      showToast(`Could not open ${name}: ${parsed.error || 'Invalid SVG.'}`, 'error', 5000);
+      return;
+    }
+    applyImportedModel(parsed.model, name, 'svg', merge);
+    return;
+  }
+
+  // .js file: auto-detect declarative Draw5 shapes vs generative p5.js code
+  const parsed = tryParseP5ToModel(text, {
+    width: state.model.width,
+    height: state.model.height,
+  });
+  if (parsed.ok) {
+    applyImportedModel(parsed.model, name, 'js', merge);
+    return;
+  }
+
+  if (merge) {
+    showToast(`Generative JS detected (${name}). Use Open file to run it in Generative mode.`, 'custom', 5000);
+    return;
+  }
+  openGenerativeCode(text, name);
+}
+
+btnOpenReplace.addEventListener('click', () => openFilePicker({ merge: false }));
+btnOpenMerge.addEventListener('click', () => openFilePicker({ merge: true }));
+
+fileOpenInput.addEventListener('change', () => {
+  const file = fileOpenInput.files?.[0];
+  const merge = pendingFileMerge;
+  pendingFileMerge = false;
+  if (file) handleUploadedFile(file, { merge });
+});
+
+function eventHasFiles(event) {
+  const types = event.dataTransfer?.types;
+  return Boolean(types && Array.from(types).includes('Files'));
+}
+
+window.addEventListener('dragenter', (event) => {
+  if (!eventHasFiles(event)) return;
+  event.preventDefault();
+  dragDepth += 1;
+  dropOverlayEl.hidden = false;
+});
+
+window.addEventListener('dragover', (event) => {
+  if (!eventHasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+});
+
+window.addEventListener('dragleave', (event) => {
+  if (!eventHasFiles(event)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropOverlayEl.hidden = true;
+});
+
+window.addEventListener('drop', (event) => {
+  if (!eventHasFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  dropOverlayEl.hidden = true;
+  const file = event.dataTransfer?.files?.[0];
+  if (file) handleUploadedFile(file, { merge: false });
+});
+
 btnClearConsole.addEventListener('click', clearConsole);
 
 // Quick style bar & Inspector mutations
@@ -3055,6 +3789,62 @@ btnEditVertices.addEventListener('click', () => {
   if (!shape || shape.type !== 'path') return;
   state.vertexEditMode = !state.vertexEditMode;
   syncInspector();
+  updateMeta();
+  renderOverlay();
+});
+
+function transformSelected(fn) {
+  const selected = getSelectedShapes();
+  if (selected.length === 0) return;
+  const cb = getCombinedBounds(selected);
+  const pivot =
+    selected.length === 1 ? getShapeCenter(selected[0]) : { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 };
+  pushHistory();
+  const shapes = getActiveShapes();
+  const idSet = new Set(state.selectedIds);
+  let lastUpdated = null;
+  for (let i = 0; i < shapes.length; i++) {
+    if (idSet.has(shapes[i].id)) {
+      shapes[i] = fn(shapes[i], pivot);
+      lastUpdated = shapes[i];
+    }
+  }
+  applyActiveChange({ run: true, previewShape: selected.length === 1 ? lastUpdated : null });
+}
+
+inspRotationInput.addEventListener('change', () => {
+  const val = Number(inspRotationInput.value);
+  if (!Number.isFinite(val)) return;
+  const selected = getSelectedShapes();
+  const curRot = getSelectionRotation(selected);
+  if (curRot !== null) {
+    transformSelected((s, pivot) => rotateShape(s, val - curRot, pivot.x, pivot.y));
+  } else {
+    transformSelected((s, pivot) => rotateShape(s, val, pivot.x, pivot.y));
+  }
+});
+
+inspScaleInput.addEventListener('change', () => {
+  const pct = Number(inspScaleInput.value);
+  if (!Number.isFinite(pct) || pct <= 0) {
+    inspScaleInput.value = '100';
+    return;
+  }
+  const factor = Math.max(0.05, Math.min(10, pct / 100));
+  transformSelected((s, pivot) => scaleShape(s, factor, factor, pivot.x, pivot.y));
+  inspScaleInput.value = '100';
+});
+
+inspRotCcw.addEventListener('click', () => transformSelected((s, p) => rotateShape(s, -90, p.x, p.y)));
+inspRotCw.addEventListener('click', () => transformSelected((s, p) => rotateShape(s, 90, p.x, p.y)));
+inspFlipH.addEventListener('click', () => transformSelected((s, p) => scaleShape(s, -1, 1, p.x, p.y)));
+inspFlipV.addEventListener('click', () => transformSelected((s, p) => scaleShape(s, 1, -1, p.x, p.y)));
+
+btnPenUndo.addEventListener('click', undoPenPoint);
+btnPenClose.addEventListener('click', () => finishPenDraft({ closed: true }));
+btnPenFinish.addEventListener('click', () => finishPenDraft({ closed: false }));
+btnPenCancel.addEventListener('click', () => {
+  state.penDraft = null;
   updateMeta();
   renderOverlay();
 });
@@ -3257,6 +4047,25 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (mod && event.key.toLowerCase() === 'o') {
+    event.preventDefault();
+    openFilePicker({ merge: false });
+    return;
+  }
+
+  if (mod && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    if (state.mode === 'custom') {
+      downloadFile('sketch.js', jsEditor.getValue(), 'application/javascript;charset=utf-8');
+      showToast('Saved sketch.js');
+    } else {
+      const svgContent = state.svgOpen ? svgEditor.getValue() : modelToSVG(state.model);
+      downloadFile('sketch.svg', svgContent, 'image/svg+xml;charset=utf-8');
+      showToast('Saved sketch.svg');
+    }
+    return;
+  }
+
   if (event.key === 'Escape') {
     closeAllMenus();
     if (!genModalEl.hidden) {
@@ -3397,7 +4206,10 @@ window.addEventListener('keydown', (event) => {
       break;
     case 'delete':
     case 'backspace':
-      if (state.selectedIds.length > 0) {
+      if (state.tool === 'pen' && state.penDraft) {
+        event.preventDefault();
+        undoPenPoint();
+      } else if (state.selectedIds.length > 0) {
         event.preventDefault();
         deleteSelected();
       }

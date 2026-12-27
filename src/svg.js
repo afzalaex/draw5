@@ -39,27 +39,53 @@ export function modelToSVG(model) {
           `  <circle cx="${roundNum(shape.x)}" cy="${roundNum(shape.y)}" r="${roundNum(shape.d / 2)}" ${fillAttr} ${strokeAttr}${weightAttr} />`
         );
         break;
-      case 'ellipse':
+      case 'ellipse': {
+        const rot = Number(shape.rotation) || 0;
+        const tfAttr =
+          Math.abs(rot) >= 0.05
+            ? ` transform="rotate(${roundNum(rot, 1)} ${roundNum(shape.x)} ${roundNum(shape.y)})"`
+            : '';
         lines.push(
-          `  <ellipse cx="${roundNum(shape.x)}" cy="${roundNum(shape.y)}" rx="${roundNum(shape.w / 2)}" ry="${roundNum(shape.h / 2)}" ${fillAttr} ${strokeAttr}${weightAttr} />`
+          `  <ellipse cx="${roundNum(shape.x)}" cy="${roundNum(shape.y)}" rx="${roundNum(shape.w / 2)}" ry="${roundNum(shape.h / 2)}" ${fillAttr} ${strokeAttr}${weightAttr}${tfAttr} />`
         );
         break;
-      case 'rect':
+      }
+      case 'rect': {
+        const rot = Number(shape.rotation) || 0;
+        const cx = shape.x + shape.w / 2;
+        const cy = shape.y + shape.h / 2;
+        const tfAttr =
+          Math.abs(rot) >= 0.05
+            ? ` transform="rotate(${roundNum(rot, 1)} ${roundNum(cx)} ${roundNum(cy)})"`
+            : '';
         lines.push(
-          `  <rect x="${roundNum(shape.x)}" y="${roundNum(shape.y)}" width="${roundNum(shape.w)}" height="${roundNum(shape.h)}" ${fillAttr} ${strokeAttr}${weightAttr} />`
+          `  <rect x="${roundNum(shape.x)}" y="${roundNum(shape.y)}" width="${roundNum(shape.w)}" height="${roundNum(shape.h)}" ${fillAttr} ${strokeAttr}${weightAttr}${tfAttr} />`
         );
         break;
+      }
       case 'line':
         lines.push(
           `  <line x1="${roundNum(shape.x1)}" y1="${roundNum(shape.y1)}" x2="${roundNum(shape.x2)}" y2="${roundNum(shape.y2)}" ${strokeAttr}${weightAttr} stroke-linecap="round" />`
         );
         break;
       case 'path': {
-        const pts = (shape.points || []).map(([x, y]) => `${roundNum(x)},${roundNum(y)}`).join(' ');
-        const tag = shape.closed ? 'polygon' : 'polyline';
-        lines.push(
-          `  <${tag} points="${pts}" ${fillAttr} ${strokeAttr}${weightAttr} stroke-linecap="round" stroke-linejoin="round" />`
-        );
+        const rawPts = shape.points || [];
+        if (rawPts.length === 1) {
+          const [px, py] = rawPts[0];
+          const ptStrokeAttr = shape.stroke
+            ? strokeAttr
+            : svgColorAttrs('stroke', shape.fill || [255, 255, 255]);
+          const ptWeight = roundNum(Math.max(2, shape.strokeWeight ?? 2));
+          lines.push(
+            `  <polyline points="${roundNum(px)},${roundNum(py)} ${roundNum(px)},${roundNum(py)}" fill="none" ${ptStrokeAttr} stroke-width="${ptWeight}" stroke-linecap="round" stroke-linejoin="round" />`
+          );
+        } else {
+          const pts = rawPts.map(([x, y]) => `${roundNum(x)},${roundNum(y)}`).join(' ');
+          const tag = shape.closed ? 'polygon' : 'polyline';
+          lines.push(
+            `  <${tag} points="${pts}" ${fillAttr} ${strokeAttr}${weightAttr} stroke-linecap="round" stroke-linejoin="round" />`
+          );
+        }
         break;
       }
     }
@@ -208,6 +234,14 @@ function parseSimplePathD(d) {
   return points.length > 0 ? { points, closed } : null;
 }
 
+function parseRotateTransform(el) {
+  const tf = el.getAttribute('transform') || '';
+  const m = /rotate\(\s*([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*[, ]\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*[, ]\s*[+-]?(?:\d+\.?\d*|\.\d+))?\s*\)/i.exec(tf);
+  if (!m) return 0;
+  const deg = Number(m[1]);
+  return Number.isFinite(deg) ? roundNum(deg, 1) : 0;
+}
+
 export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(svgText, 'image/svg+xml');
@@ -268,7 +302,10 @@ export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
         background = fill;
         continue;
       }
-      shapes.push({ id: nextShapeId(), type: 'rect', x, y, w, h, fill, stroke, strokeWeight });
+      const rShape = { id: nextShapeId(), type: 'rect', x, y, w, h, fill, stroke, strokeWeight };
+      const rRot = parseRotateTransform(el);
+      if (Math.abs(rRot) >= 0.05) rShape.rotation = rRot;
+      shapes.push(rShape);
     } else if (tag === 'circle') {
       const cx = readNum(el, 'cx', 0);
       const cy = readNum(el, 'cy', 0);
@@ -288,7 +325,7 @@ export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
       const cy = readNum(el, 'cy', 0);
       const rx = readNum(el, 'rx', 0);
       const ry = readNum(el, 'ry', 0);
-      shapes.push({
+      const eShape = {
         id: nextShapeId(),
         type: 'ellipse',
         x: cx,
@@ -298,7 +335,10 @@ export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
         fill,
         stroke,
         strokeWeight,
-      });
+      };
+      const eRot = parseRotateTransform(el);
+      if (Math.abs(eRot) >= 0.05) eShape.rotation = eRot;
+      shapes.push(eShape);
     } else if (tag === 'line') {
       shapes.push({
         id: nextShapeId(),
@@ -312,7 +352,15 @@ export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
         strokeWeight,
       });
     } else if (tag === 'polyline' || tag === 'polygon') {
-      const points = parsePointsAttr(el.getAttribute('points'));
+      let points = parsePointsAttr(el.getAttribute('points'));
+      if (
+        tag === 'polyline' &&
+        points.length === 2 &&
+        points[0][0] === points[1][0] &&
+        points[0][1] === points[1][1]
+      ) {
+        points = [points[0]];
+      }
       if (points.length > 0) {
         shapes.push({
           id: nextShapeId(),
