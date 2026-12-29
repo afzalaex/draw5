@@ -4870,7 +4870,16 @@ function renderPaletteSwatches() {
     hexBtn.addEventListener('click', copyOne);
 
     top.appendChild(hexBtn);
+
+    const sub = document.createElement('span');
+    sub.className = 'palette-rgb-sub';
+    sub.textContent = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+
+    meta.append(top, sub);
     if (canFill) {
+      const actions = document.createElement('div');
+      actions.className = 'palette-swatch-actions';
+
       const fillBtn = document.createElement('button');
       fillBtn.type = 'button';
       fillBtn.className = 'palette-fill-btn';
@@ -4890,14 +4899,28 @@ function renderPaletteSwatches() {
         });
         showToast(`Fill set to ${hex}`, 'synced', 2200);
       });
-      top.appendChild(fillBtn);
+
+      const strokeBtn = document.createElement('button');
+      strokeBtn.type = 'button';
+      strokeBtn.className = 'palette-fill-btn';
+      strokeBtn.textContent = 'Stroke';
+      strokeBtn.title = `Set active Stroke color to ${hex}`;
+      strokeBtn.addEventListener('click', () => {
+        state.style.strokeEnabled = true;
+        state.style.strokeHex = hex;
+        strokeEnabledEl.checked = true;
+        strokeColorEl.value = hex;
+        strokeColorEl.disabled = false;
+        mutateSelectedStyle((s) => {
+          const alpha = s.stroke ? getColorAlphaPercent(s.stroke) : 100;
+          s.stroke = withColorAlphaPercent(hexToRgb(hex), alpha);
+        });
+        showToast(`Stroke set to ${hex}`, 'synced', 2200);
+      });
+
+      actions.append(fillBtn, strokeBtn);
+      meta.appendChild(actions);
     }
-
-    const sub = document.createElement('span');
-    sub.className = 'palette-rgb-sub';
-    sub.textContent = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
-
-    meta.append(top, sub);
     card.append(chip, meta);
     palSwatchesEl.appendChild(card);
   }

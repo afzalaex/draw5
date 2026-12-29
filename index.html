@@ -176,7 +176,7 @@
               </button>
             </div>
           </div>
-          <button type="button" id="btn-palette" class="icon-btn icon-btn-bordered" title="Color Range Palette generator" aria-label="Color Range Palette generator">
+          <button type="button" id="btn-palette" class="icon-btn icon-btn-bordered" title="Random Color Generator" aria-label="Random Color Generator">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
               <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
@@ -893,7 +893,7 @@
       <div id="palette-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="palette-modal-title" hidden>
         <div class="modal-card modal-card-palette">
           <div class="modal-head">
-            <h2 id="palette-modal-title" class="modal-title">Color Range Palette</h2>
+            <h2 id="palette-modal-title" class="modal-title">Random Color Generator</h2>
             <button type="button" id="palette-modal-close" class="modal-close" aria-label="Close dialog">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M18 6 6 18" />
@@ -902,6 +902,9 @@
             </button>
           </div>
           <div class="palette-body">
+            <p class="palette-note">
+              Pick an RGB range (0 is dark, 255 is bright) to generate random hex colors and copy them into your drawing or p5.js code.
+            </p>
             <div class="palette-top-row">
               <div class="mode-switch" role="group" aria-label="Range mode">
                 <button type="button" id="pal-mode-shared" class="mode-btn active" aria-pressed="true">Shared range</button>
