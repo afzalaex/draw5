@@ -264,10 +264,12 @@ const btnEditVertices = document.getElementById('btn-edit-vertices');
 const inspectorFillGroup = document.getElementById('inspector-fill-group');
 const inspFillEnabled = document.getElementById('insp-fill-enabled');
 const inspFillColor = document.getElementById('insp-fill-color');
+const inspFillHex = document.getElementById('insp-fill-hex');
 const inspFillAlpha = document.getElementById('insp-fill-alpha');
 const inspFillAlphaVal = document.getElementById('insp-fill-alpha-val');
 const inspStrokeEnabled = document.getElementById('insp-stroke-enabled');
 const inspStrokeColor = document.getElementById('insp-stroke-color');
+const inspStrokeHex = document.getElementById('insp-stroke-hex');
 const inspStrokeWeight = document.getElementById('insp-stroke-weight');
 const inspStrokeWeightVal = document.getElementById('insp-stroke-weight-val');
 const inspStrokeAlpha = document.getElementById('insp-stroke-alpha');
@@ -1011,7 +1013,7 @@ function syncInspector() {
   if (document.activeElement !== canvasHInput) canvasHInput.value = String(h);
   const bgHex = rgbToHex(state.model.background || [0, 0, 0]);
   bgColorEl.value = bgHex;
-  bgHexEl.textContent = bgHex;
+  if (document.activeElement !== bgHexEl) bgHexEl.value = bgHex;
   gridStepEl.value = String(state.gridStep);
   renderGuidesList();
 
@@ -1198,8 +1200,13 @@ function syncInspector() {
     if (!allLines) {
       const fillable = selected.find((s) => s.type !== 'line') || primary;
       inspFillEnabled.checked = Boolean(fillable.fill);
-      if (fillable.fill) inspFillColor.value = rgbToHex(fillable.fill);
+      if (fillable.fill) {
+        const fh = rgbToHex(fillable.fill);
+        inspFillColor.value = fh;
+        if (document.activeElement !== inspFillHex) inspFillHex.value = fh;
+      }
       inspFillColor.disabled = !fillable.fill;
+      inspFillHex.disabled = !fillable.fill;
       const fa = fillable.fill ? getColorAlphaPercent(fillable.fill) : 100;
       inspFillAlpha.value = String(fa);
       inspFillAlpha.disabled = !fillable.fill;
@@ -1207,8 +1214,13 @@ function syncInspector() {
     }
 
     inspStrokeEnabled.checked = Boolean(primary.stroke);
-    if (primary.stroke) inspStrokeColor.value = rgbToHex(primary.stroke);
+    if (primary.stroke) {
+      const sh = rgbToHex(primary.stroke);
+      inspStrokeColor.value = sh;
+      if (document.activeElement !== inspStrokeHex) inspStrokeHex.value = sh;
+    }
     inspStrokeColor.disabled = !primary.stroke;
+    inspStrokeHex.disabled = !primary.stroke;
     const sw = roundNum(primary.strokeWeight ?? 2, 0);
     inspStrokeWeight.value = String(Math.max(0, Math.min(32, sw)));
     inspStrokeWeight.disabled = !primary.stroke;
@@ -5059,10 +5071,58 @@ if (starInnerInput) {
   starInnerInput.addEventListener('change', syncStarInner);
 }
 
+function parseStrictHex(raw) {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^#/, '');
+  if (!/^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(cleaned)) return null;
+  return hexToRgb(cleaned);
+}
+
+function bindHexInput(hexEl, colorEl, onApplyRgb) {
+  let pushedUndo = false;
+  hexEl.addEventListener('focus', () => {
+    pushedUndo = false;
+    hexEl.select();
+  });
+  hexEl.addEventListener('input', () => {
+    const rgb = parseStrictHex(hexEl.value);
+    if (!rgb) return;
+    colorEl.value = rgbToHex(rgb);
+    onApplyRgb(rgb, !pushedUndo);
+    pushedUndo = true;
+  });
+  hexEl.addEventListener('change', () => {
+    const rgb = parseStrictHex(hexEl.value);
+    if (!rgb) {
+      hexEl.value = colorEl.value;
+      return;
+    }
+    const norm = rgbToHex(rgb);
+    colorEl.value = norm;
+    hexEl.value = norm;
+    if (!pushedUndo) {
+      onApplyRgb(rgb, true);
+      pushedUndo = true;
+    }
+  });
+  hexEl.addEventListener('blur', () => {
+    if (!parseStrictHex(hexEl.value)) {
+      hexEl.value = colorEl.value;
+    }
+  });
+}
+
 bgColorEl.addEventListener('input', () => {
   if (state.mode !== 'model') return;
   const rgb = hexToRgb(bgColorEl.value);
   if (!rgb) return;
+  state.model.background = rgb;
+  applyModelChange({ run: true });
+});
+
+bindHexInput(bgHexEl, bgColorEl, (rgb, recordUndo) => {
+  if (state.mode !== 'model') return;
+  if (recordUndo) pushHistory();
   state.model.background = rgb;
   applyModelChange({ run: true });
 });
@@ -5176,6 +5236,14 @@ inspFillColor.addEventListener('input', () => {
   }, false);
 });
 
+bindHexInput(inspFillHex, inspFillColor, (rgb, recordUndo) => {
+  mutateSelectedStyle((s) => {
+    if (s.type !== 'line' && s.fill) {
+      s.fill = withColorAlphaPercent(rgb, getColorAlphaPercent(s.fill));
+    }
+  }, recordUndo);
+});
+
 inspFillAlpha.addEventListener('input', () => {
   const pct = Number(inspFillAlpha.value);
   inspFillAlphaVal.textContent = `${pct}%`;
@@ -5196,6 +5264,14 @@ inspStrokeColor.addEventListener('input', () => {
       s.stroke = withColorAlphaPercent(hexToRgb(inspStrokeColor.value), getColorAlphaPercent(s.stroke));
     }
   }, false);
+});
+
+bindHexInput(inspStrokeHex, inspStrokeColor, (rgb, recordUndo) => {
+  mutateSelectedStyle((s) => {
+    if (s.stroke) {
+      s.stroke = withColorAlphaPercent(rgb, getColorAlphaPercent(s.stroke));
+    }
+  }, recordUndo);
 });
 
 inspStrokeWeight.addEventListener('input', () => {

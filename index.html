@@ -367,7 +367,7 @@
                     <span class="field-label">Background</span>
                     <div class="color-readout">
                       <input type="color" id="bg-color" value="#000000" aria-label="Background color picker" />
-                      <span id="bg-hex" class="mono-val">#000000</span>
+                      <input type="text" id="bg-hex" class="hex-input" value="#000000" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Background hex color" title="Type or paste hex color (e.g. #1a1a1a)" />
                     </div>
                   </div>
 
@@ -485,7 +485,10 @@
                         <input type="checkbox" id="insp-fill-enabled" />
                         <span>Fill</span>
                       </label>
-                      <input type="color" id="insp-fill-color" value="#e0475b" aria-label="Selected fill color" />
+                      <div class="color-readout">
+                        <input type="color" id="insp-fill-color" value="#e0475b" aria-label="Selected fill color" />
+                        <input type="text" id="insp-fill-hex" class="hex-input" value="#e0475b" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Selected fill hex color" title="Type or paste hex color (e.g. #e0475b)" />
+                      </div>
                     </div>
                     <div class="opacity-row">
                       <span>Alpha</span>
@@ -500,7 +503,10 @@
                         <input type="checkbox" id="insp-stroke-enabled" />
                         <span>Stroke</span>
                       </label>
-                      <input type="color" id="insp-stroke-color" value="#ffffff" aria-label="Selected stroke color" />
+                      <div class="color-readout">
+                        <input type="color" id="insp-stroke-color" value="#ffffff" aria-label="Selected stroke color" />
+                        <input type="text" id="insp-stroke-hex" class="hex-input" value="#ffffff" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Selected stroke hex color" title="Type or paste hex color (e.g. #ffffff)" />
+                      </div>
                     </div>
                     <div class="opacity-row">
                       <span>Weight</span>
