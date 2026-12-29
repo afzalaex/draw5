@@ -176,6 +176,15 @@
               </button>
             </div>
           </div>
+          <button type="button" id="btn-palette" class="icon-btn icon-btn-bordered" title="Color Range Palette generator" aria-label="Color Range Palette generator">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+              <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+              <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
+              <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+              <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
+            </svg>
+          </button>
           <button type="button" id="btn-shortcuts" class="icon-btn icon-btn-bordered" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect width="20" height="16" x="2" y="4" />
@@ -871,6 +880,90 @@
           </div>
           <div class="modal-actions">
             <button type="button" id="shortcuts-modal-done" class="action-btn action-primary">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="palette-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="palette-modal-title" hidden>
+        <div class="modal-card modal-card-palette">
+          <div class="modal-head">
+            <h2 id="palette-modal-title" class="modal-title">Color Range Palette</h2>
+            <button type="button" id="palette-modal-close" class="modal-close" aria-label="Close dialog">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
+          <div class="palette-body">
+            <div class="palette-top-row">
+              <div class="mode-switch" role="group" aria-label="Range mode">
+                <button type="button" id="pal-mode-shared" class="mode-btn active" aria-pressed="true">Shared range</button>
+                <button type="button" id="pal-mode-rgb" class="mode-btn" aria-pressed="false">Per channel</button>
+              </div>
+              <label class="num-field palette-count-field" title="How many random colors to generate (1 to 32)">
+                <span>Count</span>
+                <input type="number" id="pal-count" min="1" max="32" step="1" value="8" aria-label="Color count" />
+              </label>
+            </div>
+
+            <div class="palette-presets" role="group" aria-label="Quick color range presets">
+              <button type="button" class="palette-preset-btn" data-min="155" data-max="255">Pastel 155-255</button>
+              <button type="button" class="palette-preset-btn" data-min="120" data-max="255">Bright 120-255</button>
+              <button type="button" class="palette-preset-btn" data-min="60" data-max="190">Midtone 60-190</button>
+              <button type="button" class="palette-preset-btn" data-min="0" data-max="95">Dark 0-95</button>
+              <button type="button" class="palette-preset-btn" data-min="0" data-max="255">Full 0-255</button>
+            </div>
+
+            <div id="pal-shared-inputs" class="palette-range-grid-2">
+              <label class="num-field">
+                <span>Min</span>
+                <input type="number" id="pal-min" min="0" max="255" step="1" value="155" aria-label="Minimum color value" />
+              </label>
+              <label class="num-field">
+                <span>Max</span>
+                <input type="number" id="pal-max" min="0" max="255" step="1" value="255" aria-label="Maximum color value" />
+              </label>
+            </div>
+
+            <div id="pal-rgb-inputs" class="palette-rgb-grid" hidden>
+              <div class="palette-ch-row">
+                <span class="palette-ch-label">R</span>
+                <label class="num-field"><span>Min</span><input type="number" id="pal-r-min" min="0" max="255" step="1" value="155" aria-label="Red min" /></label>
+                <label class="num-field"><span>Max</span><input type="number" id="pal-r-max" min="0" max="255" step="1" value="255" aria-label="Red max" /></label>
+              </div>
+              <div class="palette-ch-row">
+                <span class="palette-ch-label">G</span>
+                <label class="num-field"><span>Min</span><input type="number" id="pal-g-min" min="0" max="255" step="1" value="155" aria-label="Green min" /></label>
+                <label class="num-field"><span>Max</span><input type="number" id="pal-g-max" min="0" max="255" step="1" value="255" aria-label="Green max" /></label>
+              </div>
+              <div class="palette-ch-row">
+                <span class="palette-ch-label">B</span>
+                <label class="num-field"><span>Min</span><input type="number" id="pal-b-min" min="0" max="255" step="1" value="155" aria-label="Blue min" /></label>
+                <label class="num-field"><span>Max</span><input type="number" id="pal-b-max" min="0" max="255" step="1" value="255" aria-label="Blue max" /></label>
+              </div>
+            </div>
+
+            <div class="palette-expr-bar">
+              <code id="pal-expr" class="palette-expr">color(random(155, 255), random(155, 255), random(155, 255));</code>
+              <button type="button" id="pal-copy-expr" class="header-mini-btn" title="Copy p5.js expression">Copy</button>
+            </div>
+
+            <div id="pal-swatches" class="palette-swatches" role="list" aria-label="Generated color swatches"></div>
+          </div>
+          <div class="modal-actions palette-actions">
+            <button type="button" id="pal-roll" class="action-btn">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                <path d="M16 16h5v5" />
+              </svg>
+              <span>Roll</span>
+            </button>
+            <button type="button" id="pal-copy-hex" class="action-btn">Copy hexes</button>
+            <button type="button" id="pal-copy-p5" class="action-btn">Copy p5.js</button>
+            <button type="button" id="palette-modal-done" class="action-btn action-primary">Done</button>
           </div>
         </div>
       </div>
