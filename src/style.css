@@ -2730,6 +2730,10 @@ kbd {
   .weight-control input[type='range'] {
     width: 48px;
   }
+
+  .style-bar-hex {
+    display: none;
+  }
 }
 
 @media (max-width: 1080px) {

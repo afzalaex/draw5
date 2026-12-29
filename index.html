@@ -241,17 +241,23 @@
                 <span>Panel</span>
               </button>
 
-              <label class="swatch-control" title="Fill color">
-                <input type="checkbox" id="fill-enabled" checked aria-label="Enable fill" />
-                <span class="swatch-label">Fill</span>
+              <div class="swatch-control" title="Fill color">
+                <label class="inline-check">
+                  <input type="checkbox" id="fill-enabled" checked aria-label="Enable fill" />
+                  <span class="swatch-label">Fill</span>
+                </label>
                 <input type="color" id="fill-color" value="#e0475b" aria-label="Fill color picker" />
-              </label>
+                <input type="text" id="fill-hex" class="hex-input style-bar-hex" value="#e0475b" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Fill hex color" title="Type or paste fill hex color" />
+              </div>
 
-              <label class="swatch-control" title="Stroke color">
-                <input type="checkbox" id="stroke-enabled" checked aria-label="Enable stroke" />
-                <span class="swatch-label">Stroke</span>
+              <div class="swatch-control" title="Stroke color">
+                <label class="inline-check">
+                  <input type="checkbox" id="stroke-enabled" checked aria-label="Enable stroke" />
+                  <span class="swatch-label">Stroke</span>
+                </label>
                 <input type="color" id="stroke-color" value="#ffffff" aria-label="Stroke color picker" />
-              </label>
+                <input type="text" id="stroke-hex" class="hex-input style-bar-hex" value="#ffffff" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Stroke hex color" title="Type or paste stroke hex color" />
+              </div>
 
               <label class="weight-control" title="Stroke weight">
                 <span class="swatch-label">Weight</span>

@@ -218,8 +218,10 @@ const shortcutsModalDoneBtn = document.getElementById('shortcuts-modal-done');
 // Style bar
 const fillEnabledEl = document.getElementById('fill-enabled');
 const fillColorEl = document.getElementById('fill-color');
+const fillHexEl = document.getElementById('fill-hex');
 const strokeEnabledEl = document.getElementById('stroke-enabled');
 const strokeColorEl = document.getElementById('stroke-color');
+const strokeHexEl = document.getElementById('stroke-hex');
 const strokeWeightEl = document.getElementById('stroke-weight');
 const strokeWeightValEl = document.getElementById('stroke-weight-val');
 const polygonSidesWrapEl = document.getElementById('polygon-sides-wrap');
@@ -809,9 +811,13 @@ function syncStyleControlsFromSelection() {
     fillEnabledEl.checked = state.style.fillEnabled;
     fillColorEl.value = state.style.fillHex;
     fillColorEl.disabled = !state.style.fillEnabled;
+    if (document.activeElement !== fillHexEl) fillHexEl.value = state.style.fillHex;
+    fillHexEl.disabled = !state.style.fillEnabled;
     strokeEnabledEl.checked = state.style.strokeEnabled;
     strokeColorEl.value = state.style.strokeHex;
     strokeColorEl.disabled = !state.style.strokeEnabled;
+    if (document.activeElement !== strokeHexEl) strokeHexEl.value = state.style.strokeHex;
+    strokeHexEl.disabled = !state.style.strokeEnabled;
     if (state.tool === 'brush') {
       strokeWeightEl.min = '4';
       strokeWeightEl.max = '64';
@@ -828,12 +834,22 @@ function syncStyleControlsFromSelection() {
     strokeWeightEl.max = '24';
     if (shape.type !== 'line') {
       fillEnabledEl.checked = Boolean(shape.fill);
-      if (shape.fill) fillColorEl.value = rgbToHex(shape.fill);
+      if (shape.fill) {
+        const fh = rgbToHex(shape.fill);
+        fillColorEl.value = fh;
+        if (document.activeElement !== fillHexEl) fillHexEl.value = fh;
+      }
       fillColorEl.disabled = !shape.fill;
+      fillHexEl.disabled = !shape.fill;
     }
     strokeEnabledEl.checked = Boolean(shape.stroke);
-    if (shape.stroke) strokeColorEl.value = rgbToHex(shape.stroke);
+    if (shape.stroke) {
+      const sh = rgbToHex(shape.stroke);
+      strokeColorEl.value = sh;
+      if (document.activeElement !== strokeHexEl) strokeHexEl.value = sh;
+    }
     strokeColorEl.disabled = !shape.stroke;
+    strokeHexEl.disabled = !shape.stroke;
     const sw = roundNum(shape.strokeWeight ?? 2, 0);
     strokeWeightEl.value = String(Math.max(1, Math.min(24, sw)));
     strokeWeightValEl.textContent = String(sw);
@@ -4639,6 +4655,7 @@ function mutateSelectedStyle(updater, recordUndo = true) {
 fillEnabledEl.addEventListener('change', () => {
   state.style.fillEnabled = fillEnabledEl.checked;
   fillColorEl.disabled = !fillEnabledEl.checked;
+  fillHexEl.disabled = !fillEnabledEl.checked;
   mutateSelectedStyle((s) => {
     if (s.type !== 'line') s.fill = fillEnabledEl.checked ? hexToRgb(fillColorEl.value) : null;
   });
@@ -4646,6 +4663,7 @@ fillEnabledEl.addEventListener('change', () => {
 
 fillColorEl.addEventListener('input', () => {
   state.style.fillHex = fillColorEl.value;
+  if (document.activeElement !== fillHexEl) fillHexEl.value = fillColorEl.value;
   if (!fillEnabledEl.checked) return;
   mutateSelectedStyle((s) => {
     if (s.type !== 'line') {
@@ -4658,6 +4676,7 @@ fillColorEl.addEventListener('input', () => {
 strokeEnabledEl.addEventListener('change', () => {
   state.style.strokeEnabled = strokeEnabledEl.checked;
   strokeColorEl.disabled = !strokeEnabledEl.checked;
+  strokeHexEl.disabled = !strokeEnabledEl.checked;
   mutateSelectedStyle((s) => {
     s.stroke = strokeEnabledEl.checked ? hexToRgb(strokeColorEl.value) : null;
   });
@@ -4665,6 +4684,7 @@ strokeEnabledEl.addEventListener('change', () => {
 
 strokeColorEl.addEventListener('input', () => {
   state.style.strokeHex = strokeColorEl.value;
+  if (document.activeElement !== strokeHexEl) strokeHexEl.value = strokeColorEl.value;
   if (!strokeEnabledEl.checked) return;
   mutateSelectedStyle((s) => {
     const alpha = s.stroke ? getColorAlphaPercent(s.stroke) : 100;
@@ -4891,6 +4911,8 @@ function renderPaletteSwatches() {
         fillEnabledEl.checked = true;
         fillColorEl.value = hex;
         fillColorEl.disabled = false;
+        fillHexEl.value = hex;
+        fillHexEl.disabled = false;
         mutateSelectedStyle((s) => {
           if (s.type !== 'line') {
             const alpha = s.fill ? getColorAlphaPercent(s.fill) : 100;
@@ -4911,6 +4933,8 @@ function renderPaletteSwatches() {
         strokeEnabledEl.checked = true;
         strokeColorEl.value = hex;
         strokeColorEl.disabled = false;
+        strokeHexEl.value = hex;
+        strokeHexEl.disabled = false;
         mutateSelectedStyle((s) => {
           const alpha = s.stroke ? getColorAlphaPercent(s.stroke) : 100;
           s.stroke = withColorAlphaPercent(hexToRgb(hex), alpha);
@@ -5148,6 +5172,28 @@ bindHexInput(bgHexEl, bgColorEl, (rgb, recordUndo) => {
   if (recordUndo) pushHistory();
   state.model.background = rgb;
   applyModelChange({ run: true });
+});
+
+bindHexInput(fillHexEl, fillColorEl, (rgb, recordUndo) => {
+  const hex = rgbToHex(rgb);
+  state.style.fillHex = hex;
+  if (!fillEnabledEl.checked) return;
+  mutateSelectedStyle((s) => {
+    if (s.type !== 'line') {
+      const alpha = s.fill ? getColorAlphaPercent(s.fill) : 100;
+      s.fill = withColorAlphaPercent(rgb, alpha);
+    }
+  }, recordUndo);
+});
+
+bindHexInput(strokeHexEl, strokeColorEl, (rgb, recordUndo) => {
+  const hex = rgbToHex(rgb);
+  state.style.strokeHex = hex;
+  if (!strokeEnabledEl.checked) return;
+  mutateSelectedStyle((s) => {
+    const alpha = s.stroke ? getColorAlphaPercent(s.stroke) : 100;
+    s.stroke = withColorAlphaPercent(rgb, alpha);
+  }, recordUndo);
 });
 
 // Inspector controls
