@@ -1816,6 +1816,7 @@ html.is-generative .inspector-footer {
   height: 100%;
   border: none;
   background: transparent;
+  transform: translateZ(0);
 }
 
 .draw-overlay {

@@ -102,6 +102,10 @@ function buildSharedHeadAndBridge(p5Url, runId) {
           } catch (err) {
             send('error', { message: formatError(err) });
           }
+        } else if (data.type === 'repaint' && typeof window.__draw5Repaint === 'function') {
+          try {
+            window.__draw5Repaint();
+          } catch (_) {}
         }
       });
 
@@ -221,6 +225,14 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
         currentModel = model;
         if (p5Instance) {
           paint(p5Instance, currentModel);
+        }
+      };
+
+      window.__draw5Repaint = function () {
+        if (p5Instance && currentModel) {
+          requestAnimationFrame(function () {
+            if (p5Instance && currentModel) paint(p5Instance, currentModel);
+          });
         }
       };
 
@@ -469,6 +481,7 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.setAttribute('title', 'p5.js sketch preview');
+    iframe.setAttribute('allowtransparency', 'true');
     iframe.className = 'sketch-iframe';
     if (activeIframe) {
       // Keep the previous rendered canvas visible until the new iframe reports ready
@@ -536,6 +549,12 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     });
   }
 
+  function repaint() {
+    if (activeIframe && activeKind === 'model' && modelReady && activeIframe.contentWindow) {
+      activeIframe.contentWindow.postMessage({ source: 'draw5-host', type: 'repaint' }, '*');
+    }
+  }
+
   function destroy() {
     window.removeEventListener('message', handleMessage);
     rejectAllPending('Runner destroyed.');
@@ -550,5 +569,5 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     pendingModel = null;
   }
 
-  return { run, renderModel, exportPng, destroy };
+  return { run, renderModel, repaint, exportPng, destroy };
 }

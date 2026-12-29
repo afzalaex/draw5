@@ -1,0 +1,1005 @@
+import {
+  formatCssColor,
+  getCombinedBounds,
+  getShapeBounds,
+  hexToRgb,
+  rotatePoint,
+  roundNum,
+} from './model.js';
+import { getTransformPivot, resolveKeyObject } from './tools.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createSvgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+export function createOverlayRenderer({
+  overlayEl,
+  state,
+  getDisplaySize,
+  getActiveShapes,
+  getSelectedShapes,
+}) {
+  function renderShapeToOverlay(shape, extraAttrs = {}) {
+    const fill = shape.type === 'line' ? 'none' : formatCssColor(shape.fill);
+    const stroke = formatCssColor(shape.stroke);
+    const base = {
+      fill,
+      stroke,
+      'stroke-width': shape.stroke ? shape.strokeWeight ?? 2 : 0,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      ...extraAttrs,
+    };
+
+    switch (shape.type) {
+      case 'circle':
+        return createSvgEl('circle', { cx: shape.x, cy: shape.y, r: shape.d / 2, ...base });
+      case 'ellipse': {
+        const rot = Number(shape.rotation) || 0;
+        const tf = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${shape.x} ${shape.y})` } : {};
+        return createSvgEl('ellipse', { cx: shape.x, cy: shape.y, rx: shape.w / 2, ry: shape.h / 2, ...tf, ...base });
+      }
+      case 'rect': {
+        const rot = Number(shape.rotation) || 0;
+        const cx = shape.x + shape.w / 2;
+        const cy = shape.y + shape.h / 2;
+        const tf = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${cx} ${cy})` } : {};
+        return createSvgEl('rect', { x: shape.x, y: shape.y, width: shape.w, height: shape.h, ...tf, ...base });
+      }
+      case 'line':
+        return createSvgEl('line', {
+          x1: shape.x1,
+          y1: shape.y1,
+          x2: shape.x2,
+          y2: shape.y2,
+          ...base,
+          fill: 'none',
+        });
+      case 'path': {
+        const rawPts = shape.points || [];
+        if (rawPts.length === 1) {
+          const [px, py] = rawPts[0];
+          const dotColor = shape.stroke ? stroke : formatCssColor(shape.fill || [255, 255, 255]);
+          return createSvgEl('circle', {
+            cx: px,
+            cy: py,
+            r: Math.max(1.5, (shape.strokeWeight ?? 2) / 2),
+            fill: dotColor,
+            stroke: 'none',
+            ...extraAttrs,
+          });
+        }
+        const pts = rawPts.map(([x, y]) => `${x},${y}`).join(' ');
+        return createSvgEl(shape.closed ? 'polygon' : 'polyline', { points: pts, ...base });
+      }
+      default:
+        return null;
+    }
+  }
+
+  function renderGridOverlay() {
+    if (!state.showGrid) return;
+    const w = Number(state.model.width) || 800;
+    const h = Number(state.model.height) || 600;
+    const step = Math.max(5, Number(state.gridStep) || 20);
+    const g = createSvgEl('g', { 'pointer-events': 'none' });
+    for (let x = step; x < w; x += step) {
+      g.appendChild(
+        createSvgEl('line', {
+          x1: x,
+          y1: 0,
+          x2: x,
+          y2: h,
+          stroke: 'var(--color-grid)',
+          'stroke-width': x === w / 2 ? 1.2 : 0.75,
+        })
+      );
+    }
+    for (let y = step; y < h; y += step) {
+      g.appendChild(
+        createSvgEl('line', {
+          x1: 0,
+          y1: y,
+          x2: w,
+          y2: y,
+          stroke: 'var(--color-grid)',
+          'stroke-width': y === h / 2 ? 1.2 : 0.75,
+        })
+      );
+    }
+    overlayEl.appendChild(g);
+  }
+
+  function getOverlayViewportMapping() {
+    const rect = overlayEl.getBoundingClientRect();
+    const { width: w, height: h } = getDisplaySize();
+    const scale = Math.min(rect.width / Math.max(1, w), rect.height / Math.max(1, h));
+    const offsetX = rect.left + (rect.width - w * scale) / 2;
+    const offsetY = rect.top + (rect.height - h * scale) / 2;
+    return { rect, w, h, scale: Math.max(0.05, scale), offsetX, offsetY };
+  }
+
+  function getOverlayStrokeScale() {
+    return Math.max(0.2, getOverlayViewportMapping().scale);
+  }
+
+  function findUserGuideAt(clientX, clientY, tolerancePx = 10) {
+    if (!state.showGuides || state.mode === 'custom') return null;
+    if (state.userGuides.length === 0) return null;
+    const { rect, w, h, scale, offsetX, offsetY } = getOverlayViewportMapping();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    let best = null;
+    let bestDist = tolerancePx;
+    for (const guide of state.userGuides) {
+      const pos = Number(guide.pos);
+      if (!Number.isFinite(pos)) continue;
+      const isVert = guide.axis === 'x';
+      const clampedPos = Math.max(0, Math.min(isVert ? w : h, pos));
+      const screenCoord = isVert ? offsetX + clampedPos * scale : offsetY + clampedPos * scale;
+      const dist = Math.abs((isVert ? clientX : clientY) - screenCoord);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = guide;
+      }
+    }
+    return best;
+  }
+
+  function createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale) {
+    const thickness = roundNum(4 / scale, 1);
+    const makeTick = (attrs) =>
+      createSvgEl('rect', {
+        ...attrs,
+        fill: strokeColor,
+        'pointer-events': 'none',
+      });
+    if (isVert) {
+      grp.appendChild(makeTick({ x: pos - tickLen / 2, y: 0, width: tickLen, height: thickness, 'data-guide-tick': 'start' }));
+      grp.appendChild(makeTick({ x: pos - tickLen / 2, y: h - thickness, width: tickLen, height: thickness, 'data-guide-tick': 'end' }));
+    } else {
+      grp.appendChild(makeTick({ x: 0, y: pos - tickLen / 2, width: thickness, height: tickLen, 'data-guide-tick': 'start' }));
+      grp.appendChild(makeTick({ x: w - thickness, y: pos - tickLen / 2, width: thickness, height: tickLen, 'data-guide-tick': 'end' }));
+    }
+  }
+
+  function updateGuideVisualInPlace(guide) {
+    const grp = overlayEl.querySelector(`g[data-guide-group="${guide.id}"]`);
+    if (!grp) {
+      renderOverlay();
+      return;
+    }
+    const { width: w, height: h } = getDisplaySize();
+    const scale = getOverlayStrokeScale();
+    const tickLen = roundNum(6 / scale, 1);
+    const thickness = roundNum(4 / scale, 1);
+    const pos = Number(guide.pos);
+    const isVert = guide.axis === 'x';
+    const limit = isVert ? w : h;
+    const willRemove = pos <= 0 || pos >= limit;
+    const strokeColor = willRemove ? '#e0475b' : '#7cc4ff';
+    const strokeW = roundNum(1.8 / scale, 2);
+
+    const line = grp.querySelector(`line[data-guide-id="${guide.id}"]`);
+    if (line) {
+      line.setAttribute('x1', String(isVert ? pos : 0));
+      line.setAttribute('y1', String(isVert ? 0 : pos));
+      line.setAttribute('x2', String(isVert ? pos : w));
+      line.setAttribute('y2', String(isVert ? h : pos));
+      line.setAttribute('stroke', strokeColor);
+      line.setAttribute('stroke-width', String(strokeW));
+      line.removeAttribute('stroke-dasharray');
+    }
+
+    let startTick = grp.querySelector('rect[data-guide-tick="start"]');
+    let endTick = grp.querySelector('rect[data-guide-tick="end"]');
+    if (!startTick || !endTick) {
+      createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
+      startTick = grp.querySelector('rect[data-guide-tick="start"]');
+      endTick = grp.querySelector('rect[data-guide-tick="end"]');
+    }
+    if (startTick && endTick) {
+      if (isVert) {
+        startTick.setAttribute('x', String(pos - tickLen / 2));
+        startTick.setAttribute('y', '0');
+        startTick.setAttribute('width', String(tickLen));
+        startTick.setAttribute('height', String(thickness));
+        endTick.setAttribute('x', String(pos - tickLen / 2));
+        endTick.setAttribute('y', String(h - thickness));
+        endTick.setAttribute('width', String(tickLen));
+        endTick.setAttribute('height', String(thickness));
+      } else {
+        startTick.setAttribute('x', '0');
+        startTick.setAttribute('y', String(pos - tickLen / 2));
+        startTick.setAttribute('width', String(thickness));
+        startTick.setAttribute('height', String(tickLen));
+        endTick.setAttribute('x', String(w - thickness));
+        endTick.setAttribute('y', String(pos - tickLen / 2));
+        endTick.setAttribute('width', String(thickness));
+        endTick.setAttribute('height', String(tickLen));
+      }
+      startTick.setAttribute('fill', strokeColor);
+      endTick.setAttribute('fill', strokeColor);
+    }
+  }
+
+  function renderUserGuides() {
+    if (!state.showGuides || state.userGuides.length === 0) return;
+    const { width: w, height: h } = getDisplaySize();
+    const scale = getOverlayStrokeScale();
+    const dash = `${roundNum(6 / scale, 1)} ${roundNum(4 / scale, 1)}`;
+    const tickLen = roundNum(6 / scale, 1);
+    const activeGuideId = state.drag?.kind === 'guide' ? state.drag.guideId : null;
+
+    const root = createSvgEl('g', { 'pointer-events': 'none' });
+    for (const guide of state.userGuides) {
+      const pos = Number(guide.pos);
+      if (!Number.isFinite(pos)) continue;
+      const isVert = guide.axis === 'x';
+      const limit = isVert ? w : h;
+      const isActive = guide.id === activeGuideId;
+      const isHovered = !activeGuideId && guide.id === state.hoveredGuideId;
+      const willRemove = isActive && (pos <= 0 || pos >= limit);
+      const strokeColor = willRemove ? '#e0475b' : isActive || isHovered ? '#7cc4ff' : '#4da6ff';
+      const strokeW = roundNum((isActive || isHovered ? 1.8 : 1.25) / scale, 2);
+
+      const grp = createSvgEl('g', {
+        'data-guide-group': guide.id,
+        'pointer-events': 'none',
+      });
+
+      const lineAttrs = {
+        x1: isVert ? pos : 0,
+        y1: isVert ? 0 : pos,
+        x2: isVert ? pos : w,
+        y2: isVert ? h : pos,
+        stroke: strokeColor,
+        'stroke-width': strokeW,
+        'pointer-events': 'none',
+        'data-guide-id': guide.id,
+      };
+      if (!isActive && !isHovered) {
+        lineAttrs['stroke-dasharray'] = dash;
+      }
+      grp.appendChild(createSvgEl('line', lineAttrs));
+
+      if (isActive || isHovered) {
+        createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
+      }
+      root.appendChild(grp);
+    }
+    overlayEl.appendChild(root);
+  }
+
+  function renderSmartGuides() {
+    if (!state.showGuides || state.smartGuides.length === 0) return;
+    const scale = getOverlayStrokeScale();
+    const strokeW = roundNum(1.15 / scale, 2);
+    const dash = `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`;
+    const dotR = roundNum(2.5 / scale, 2);
+
+    for (const g of state.smartGuides) {
+      const color = g.kind === 'guide' ? '#4da6ff' : '#e0475b';
+      const isVert = g.axis === 'x';
+      overlayEl.appendChild(
+        createSvgEl('line', {
+          x1: isVert ? g.pos : g.start,
+          y1: isVert ? g.start : g.pos,
+          x2: isVert ? g.pos : g.end,
+          y2: isVert ? g.end : g.pos,
+          stroke: color,
+          'stroke-width': strokeW,
+          'stroke-dasharray': dash,
+          'pointer-events': 'none',
+        })
+      );
+      if (g.kind === 'shape') {
+        overlayEl.appendChild(
+          createSvgEl('circle', {
+            cx: isVert ? g.pos : g.start,
+            cy: isVert ? g.start : g.pos,
+            r: dotR,
+            fill: color,
+            'pointer-events': 'none',
+          })
+        );
+        overlayEl.appendChild(
+          createSvgEl('circle', {
+            cx: isVert ? g.pos : g.end,
+            cy: isVert ? g.end : g.pos,
+            r: dotR,
+            fill: color,
+            'pointer-events': 'none',
+          })
+        );
+      }
+    }
+  }
+
+  function collectSnapTargets(refBounds, excludeIds) {
+    const { width: w, height: h } = getDisplaySize();
+    const exclude = new Set(excludeIds);
+    const xTargets = [
+      { pos: 0, start: 0, end: h, kind: 'canvas' },
+      { pos: w / 2, start: 0, end: h, kind: 'canvas' },
+      { pos: w, start: 0, end: h, kind: 'canvas' },
+    ];
+    const yTargets = [
+      { pos: 0, start: 0, end: w, kind: 'canvas' },
+      { pos: h / 2, start: 0, end: w, kind: 'canvas' },
+      { pos: h, start: 0, end: w, kind: 'canvas' },
+    ];
+
+    for (const ug of state.userGuides) {
+      if (ug.axis === 'x') xTargets.push({ pos: ug.pos, start: 0, end: h, kind: 'guide' });
+      else yTargets.push({ pos: ug.pos, start: 0, end: w, kind: 'guide' });
+    }
+
+    for (const s of getActiveShapes()) {
+      if (exclude.has(s.id)) continue;
+      const b = getShapeBounds(s);
+      for (const pos of [b.x, b.x + b.w / 2, b.x + b.w]) {
+        xTargets.push({
+          pos,
+          start: Math.min(b.y, refBounds.y),
+          end: Math.max(b.y + b.h, refBounds.y + refBounds.h),
+          kind: 'shape',
+        });
+      }
+      for (const pos of [b.y, b.y + b.h / 2, b.y + b.h]) {
+        yTargets.push({
+          pos,
+          start: Math.min(b.x, refBounds.x),
+          end: Math.max(b.x + b.w, refBounds.x + refBounds.w),
+          kind: 'shape',
+        });
+      }
+    }
+    return { xTargets, yTargets, tol: Math.max(6, Math.round(w / 120)) };
+  }
+
+  function computeSmartSnap(movingBounds, excludeIds) {
+    const { xTargets, yTargets, tol } = collectSnapTargets(movingBounds, excludeIds);
+    const mX = [movingBounds.x, movingBounds.x + movingBounds.w / 2, movingBounds.x + movingBounds.w];
+    const mY = [movingBounds.y, movingBounds.y + movingBounds.h / 2, movingBounds.y + movingBounds.h];
+
+    let bestX = null;
+    for (const edge of mX) {
+      for (const t of xTargets) {
+        const diff = t.pos - edge;
+        const ad = Math.abs(diff);
+        if (ad <= tol && (!bestX || ad < bestX.dist)) {
+          bestX = { diff, dist: ad, guide: { axis: 'x', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
+        }
+      }
+    }
+
+    let bestY = null;
+    for (const edge of mY) {
+      for (const t of yTargets) {
+        const diff = t.pos - edge;
+        const ad = Math.abs(diff);
+        if (ad <= tol && (!bestY || ad < bestY.dist)) {
+          bestY = { diff, dist: ad, guide: { axis: 'y', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
+        }
+      }
+    }
+
+    const guides = [];
+    if (bestX) guides.push(bestX.guide);
+    if (bestY) guides.push(bestY.guide);
+    return { dx: bestX ? bestX.diff : 0, dy: bestY ? bestY.diff : 0, guides };
+  }
+
+  function snapPointToGuides(pt, excludeIds) {
+    const { xTargets, yTargets, tol } = collectSnapTargets({ x: pt.x, y: pt.y, w: 0, h: 0 }, excludeIds);
+    let bx = null;
+    for (const t of xTargets) {
+      const ad = Math.abs(t.pos - pt.x);
+      if (ad <= tol && (!bx || ad < bx.dist)) bx = { dist: ad, t };
+    }
+    let by = null;
+    for (const t of yTargets) {
+      const ad = Math.abs(t.pos - pt.y);
+      if (ad <= tol && (!by || ad < by.dist)) by = { dist: ad, t };
+    }
+    const guides = [];
+    if (bx) guides.push({ axis: 'x', ...bx.t });
+    if (by) guides.push({ axis: 'y', ...by.t });
+    return { x: bx ? bx.t.pos : pt.x, y: by ? by.t.pos : pt.y, guides };
+  }
+
+  function getHandleSize() {
+    const rect = overlayEl.getBoundingClientRect();
+    const w = Number(state.model.width) || 800;
+    const scale = Math.max(0.2, rect.width / w);
+    return roundNum(7 / scale, 1);
+  }
+
+  function renderHandleSquare(cx, cy, cursor, dataAttrs = {}, accent = false) {
+    const sz = getHandleSize();
+    return createSvgEl('rect', {
+      x: cx - sz / 2,
+      y: cy - sz / 2,
+      width: sz,
+      height: sz,
+      fill: accent ? '#e0475b' : '#000000',
+      stroke: '#ffffff',
+      'stroke-width': sz * 0.22,
+      style: `cursor: ${cursor}`,
+      ...dataAttrs,
+    });
+  }
+
+  function renderCenterDot(x, y) {
+    overlayEl.appendChild(
+      createSvgEl('rect', {
+        x: x - 3,
+        y: y - 3,
+        width: 6,
+        height: 6,
+        fill: '#e0475b',
+        stroke: '#ffffff',
+        'stroke-width': 1.2,
+      })
+    );
+  }
+
+  function renderRotateBadge(text, x, y) {
+    const scale = getOverlayStrokeScale();
+    const fontSize = roundNum(11 / scale, 1);
+    const padX = roundNum(6 / scale, 1);
+    const h = roundNum(18 / scale, 1);
+    const w = roundNum(Math.max(36 / scale, (text.length * 6.8) / scale + padX * 2), 1);
+    const { width: cw, height: ch } = getDisplaySize();
+    const bx = Math.max(4 / scale, Math.min(cw - w - 4 / scale, x - w / 2));
+    const by = Math.max(4 / scale, Math.min(ch - h - 4 / scale, y));
+    overlayEl.appendChild(
+      createSvgEl('rect', {
+        x: bx,
+        y: by,
+        width: w,
+        height: h,
+        fill: '#000000',
+        stroke: '#e0475b',
+        'stroke-width': roundNum(1 / scale, 2),
+        'pointer-events': 'none',
+      })
+    );
+    const label = createSvgEl('text', {
+      x: bx + w / 2,
+      y: by + h * 0.68,
+      fill: '#ffffff',
+      'font-size': fontSize,
+      'font-family': 'JetBrains Mono, ui-monospace, monospace',
+      'text-anchor': 'middle',
+      'pointer-events': 'none',
+    });
+    label.textContent = text;
+    overlayEl.appendChild(label);
+  }
+
+  function renderTransformBox({ x, y, w, h, cx, cy, rot = 0, isGroup = false }) {
+    const scale = getOverlayStrokeScale();
+    const sz = getHandleSize();
+    const stemLen = roundNum(22 / scale, 1);
+    const rotHandleR = roundNum(sz * 0.56, 2);
+    const grpAttrs = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${cx} ${cy})` } : {};
+    const g = createSvgEl('g', grpAttrs);
+
+    g.appendChild(
+      createSvgEl('rect', {
+        x,
+        y,
+        width: w,
+        height: h,
+        fill: 'none',
+        stroke: '#000000',
+        'stroke-width': roundNum(2.4 / scale, 2),
+        'pointer-events': 'none',
+      })
+    );
+    g.appendChild(
+      createSvgEl('rect', {
+        x,
+        y,
+        width: w,
+        height: h,
+        fill: 'none',
+        stroke: '#ffffff',
+        'stroke-width': roundNum(1.2 / scale, 2),
+        'stroke-dasharray': `${roundNum(5 / scale, 1)} ${roundNum(4 / scale, 1)}`,
+        'pointer-events': 'none',
+      })
+    );
+
+    const topMidX = x + w / 2;
+    const [, worldTopY] = rot
+      ? rotatePoint(topMidX, y - stemLen - rotHandleR, cx, cy, rot)
+      : [topMidX, y - stemLen - rotHandleR];
+    const flipDown = !rot && worldTopY < rotHandleR + 4 / scale;
+    const stemY1 = flipDown ? y + h : y;
+    const stemY2 = flipDown ? y + h + stemLen : y - stemLen;
+
+    g.appendChild(
+      createSvgEl('line', {
+        x1: topMidX,
+        y1: stemY1,
+        x2: topMidX,
+        y2: stemY2,
+        stroke: '#000000',
+        'stroke-width': roundNum(2.4 / scale, 2),
+        'pointer-events': 'none',
+      })
+    );
+    g.appendChild(
+      createSvgEl('line', {
+        x1: topMidX,
+        y1: stemY1,
+        x2: topMidX,
+        y2: stemY2,
+        stroke: '#ffffff',
+        'stroke-width': roundNum(1.2 / scale, 2),
+        'pointer-events': 'none',
+      })
+    );
+    g.appendChild(
+      createSvgEl('circle', {
+        cx: topMidX,
+        cy: stemY2,
+        r: rotHandleR,
+        fill: '#e0475b',
+        stroke: '#ffffff',
+        'stroke-width': roundNum(sz * 0.2, 2),
+        style: 'cursor: grab',
+        'data-handle': 'rotate',
+        ...(isGroup ? { 'data-group-handle': '1' } : {}),
+      })
+    );
+
+    const handles = [
+      ['nw', x, y, 'nwse-resize'],
+      ['n', x + w / 2, y, 'ns-resize'],
+      ['ne', x + w, y, 'nesw-resize'],
+      ['e', x + w, y + h / 2, 'ew-resize'],
+      ['se', x + w, y + h, 'nwse-resize'],
+      ['s', x + w / 2, y + h, 'ns-resize'],
+      ['sw', x, y + h, 'nesw-resize'],
+      ['w', x, y + h / 2, 'ew-resize'],
+    ];
+    for (const [key, hx, hy, cur] of handles) {
+      const attrs = { 'data-handle': key };
+      if (isGroup) attrs['data-group-handle'] = '1';
+      g.appendChild(renderHandleSquare(hx, hy, cur, attrs));
+    }
+
+    overlayEl.appendChild(g);
+  }
+
+  function renderSelectionHandles(shape) {
+    if (state.vertexEditMode && shape.type === 'path') {
+      const pts = shape.points || [];
+      const scale = getOverlayStrokeScale();
+      if (pts.length >= 2) {
+        overlayEl.appendChild(
+          createSvgEl(shape.closed ? 'polygon' : 'polyline', {
+            points: pts.map(([x, y]) => `${x},${y}`).join(' '),
+            fill: 'none',
+            stroke: '#e0475b',
+            'stroke-width': roundNum(1.5 / scale, 2),
+            'stroke-dasharray': `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`,
+            'pointer-events': 'none',
+          })
+        );
+
+        const segCount = shape.closed ? pts.length : pts.length - 1;
+        const midR = roundNum(4.5 / scale, 2);
+        for (let i = 0; i < segCount; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / scale) continue;
+          overlayEl.appendChild(
+            createSvgEl('circle', {
+              cx: (a[0] + b[0]) / 2,
+              cy: (a[1] + b[1]) / 2,
+              r: midR,
+              fill: '#000000',
+              stroke: '#e0475b',
+              'stroke-width': roundNum(1.2 / scale, 2),
+              style: 'cursor: copy',
+              'data-insert-edge': String(i),
+            })
+          );
+        }
+      }
+
+      for (let i = 0; i < pts.length; i++) {
+        overlayEl.appendChild(
+          renderHandleSquare(pts[i][0], pts[i][1], 'crosshair', { 'data-vertex-index': String(i) }, true)
+        );
+      }
+      return;
+    }
+
+    if (shape.type === 'line') {
+      overlayEl.appendChild(
+        createSvgEl('line', {
+          x1: shape.x1,
+          y1: shape.y1,
+          x2: shape.x2,
+          y2: shape.y2,
+          stroke: '#e0475b',
+          'stroke-width': 1.25,
+          'stroke-dasharray': '4 3',
+          'pointer-events': 'none',
+        })
+      );
+      overlayEl.appendChild(renderHandleSquare(shape.x1, shape.y1, 'crosshair', { 'data-handle': 'p1' }, true));
+      overlayEl.appendChild(renderHandleSquare(shape.x2, shape.y2, 'crosshair', { 'data-handle': 'p2' }, true));
+      return;
+    }
+
+    const pad = 6;
+    if (shape.type === 'rect') {
+      renderTransformBox({
+        x: shape.x - pad,
+        y: shape.y - pad,
+        w: Math.max(12, shape.w + pad * 2),
+        h: Math.max(12, shape.h + pad * 2),
+        cx: shape.x + shape.w / 2,
+        cy: shape.y + shape.h / 2,
+        rot: Number(shape.rotation) || 0,
+      });
+      return;
+    }
+    if (shape.type === 'ellipse') {
+      renderTransformBox({
+        x: shape.x - shape.w / 2 - pad,
+        y: shape.y - shape.h / 2 - pad,
+        w: Math.max(12, shape.w + pad * 2),
+        h: Math.max(12, shape.h + pad * 2),
+        cx: shape.x,
+        cy: shape.y,
+        rot: Number(shape.rotation) || 0,
+      });
+      return;
+    }
+
+    const b = getShapeBounds(shape);
+    renderTransformBox({
+      x: b.x - pad,
+      y: b.y - pad,
+      w: Math.max(12, b.w + pad * 2),
+      h: Math.max(12, b.h + pad * 2),
+      cx: b.x + b.w / 2,
+      cy: b.y + b.h / 2,
+      rot: 0,
+    });
+  }
+
+  function renderPenDraft() {
+    const draft = state.penDraft;
+    if (!draft || draft.points.length === 0) return;
+
+    const scale = getOverlayStrokeScale();
+    const sz = getHandleSize();
+    const strokeCol = state.style.strokeEnabled ? state.style.strokeHex : '#ffffff';
+    const fillCol = state.style.fillEnabled ? hexToRgb(state.style.fillHex) : null;
+    const sw = Math.max(1, Number(state.style.strokeWeight) || 2);
+    const first = draft.points[0];
+    const isClosing = Boolean(draft.closingHover && draft.points.length >= 3);
+
+    if (draft.points.length >= 3 && fillCol) {
+      const previewPts = isClosing || !draft.hover ? draft.points : [...draft.points, [draft.hover.x, draft.hover.y]];
+      overlayEl.appendChild(
+        createSvgEl('polygon', {
+          points: previewPts.map(([x, y]) => `${x},${y}`).join(' '),
+          fill: formatCssColor([fillCol[0], fillCol[1], fillCol[2], 72]),
+          stroke: 'none',
+          'pointer-events': 'none',
+        })
+      );
+    }
+
+    if (draft.points.length >= 2) {
+      overlayEl.appendChild(
+        createSvgEl('polyline', {
+          points: draft.points.map(([x, y]) => `${x},${y}`).join(' '),
+          fill: 'none',
+          stroke: strokeCol,
+          'stroke-width': sw,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          'pointer-events': 'none',
+        })
+      );
+    } else {
+      overlayEl.appendChild(
+        createSvgEl('circle', {
+          cx: first[0],
+          cy: first[1],
+          r: Math.max(2, sw / 2),
+          fill: strokeCol,
+          stroke: 'none',
+          'pointer-events': 'none',
+        })
+      );
+    }
+
+    if (draft.hover) {
+      const last = draft.points[draft.points.length - 1];
+      const target = isClosing ? first : [draft.hover.x, draft.hover.y];
+      overlayEl.appendChild(
+        createSvgEl('line', {
+          x1: last[0],
+          y1: last[1],
+          x2: target[0],
+          y2: target[1],
+          stroke: '#e0475b',
+          'stroke-width': roundNum(1.6 / scale, 2),
+          'stroke-dasharray': `${roundNum(5 / scale, 1)} ${roundNum(4 / scale, 1)}`,
+          'pointer-events': 'none',
+        })
+      );
+    }
+
+    if (isClosing) {
+      overlayEl.appendChild(
+        createSvgEl('circle', {
+          cx: first[0],
+          cy: first[1],
+          r: roundNum(sz * 1.15, 2),
+          fill: 'rgba(224, 71, 91, 0.2)',
+          stroke: '#e0475b',
+          'stroke-width': roundNum(1.8 / scale, 2),
+          'pointer-events': 'none',
+        })
+      );
+    }
+
+    for (let i = 0; i < draft.points.length; i++) {
+      const [px, py] = draft.points[i];
+      const isStart = i === 0 && draft.points.length >= 3;
+      overlayEl.appendChild(
+        createSvgEl('rect', {
+          x: px - sz / 2,
+          y: py - sz / 2,
+          width: sz,
+          height: sz,
+          fill: isStart ? '#e0475b' : '#ffffff',
+          stroke: '#000000',
+          'stroke-width': roundNum(1.5 / scale, 2),
+          'pointer-events': 'none',
+        })
+      );
+    }
+  }
+
+  function renderRefAnchorMarker(selected) {
+    if (!selected || selected.length === 0) return;
+    if (Math.abs(state.refAnchor.x - 0.5) < 0.01 && Math.abs(state.refAnchor.y - 0.5) < 0.01) return;
+    const pivot = getTransformPivot(selected, state.refAnchor);
+    const scale = getOverlayStrokeScale();
+    const r = roundNum(4.5 / scale, 2);
+    const arm = roundNum(8 / scale, 2);
+    const g = createSvgEl('g', { 'pointer-events': 'none' });
+    g.appendChild(createSvgEl('line', { x1: pivot.x - arm, y1: pivot.y, x2: pivot.x + arm, y2: pivot.y, stroke: '#e0475b', 'stroke-width': roundNum(1.4 / scale, 2) }));
+    g.appendChild(createSvgEl('line', { x1: pivot.x, y1: pivot.y - arm, x2: pivot.x, y2: pivot.y + arm, stroke: '#e0475b', 'stroke-width': roundNum(1.4 / scale, 2) }));
+    g.appendChild(createSvgEl('circle', { cx: pivot.x, cy: pivot.y, r, fill: '#ffffff', stroke: '#e0475b', 'stroke-width': roundNum(1.6 / scale, 2) }));
+    overlayEl.appendChild(g);
+  }
+
+  function renderGroupSelectionBox(shapes) {
+    const scale = getOverlayStrokeScale();
+    const keyShape = state.alignTo === 'key' && shapes.length >= 2 ? resolveKeyObject(shapes, state.keyObjectId) : null;
+    for (const s of shapes) {
+      const isKey = keyShape && s.id === keyShape.id;
+      const pad = isKey ? 4 : 3;
+      if (isKey && (s.type === 'rect' || s.type === 'ellipse') && (Number(s.rotation) || 0)) {
+        const cx = s.type === 'rect' ? s.x + s.w / 2 : s.x;
+        const cy = s.type === 'rect' ? s.y + s.h / 2 : s.y;
+        const rx = s.type === 'rect' ? s.x - pad : s.x - s.w / 2 - pad;
+        const ry = s.type === 'rect' ? s.y - pad : s.y - s.h / 2 - pad;
+        const g = createSvgEl('g', {
+          transform: `rotate(${Number(s.rotation) || 0} ${cx} ${cy})`,
+          'pointer-events': 'none',
+        });
+        g.appendChild(
+          createSvgEl('rect', {
+            x: rx,
+            y: ry,
+            width: Math.max(10, s.w + pad * 2),
+            height: Math.max(10, s.h + pad * 2),
+            fill: 'none',
+            stroke: '#e0475b',
+            'stroke-width': roundNum(2.6 / scale, 2),
+          })
+        );
+        overlayEl.appendChild(g);
+        continue;
+      }
+      const b = getShapeBounds(s);
+      overlayEl.appendChild(
+        createSvgEl('rect', {
+          x: b.x - pad,
+          y: b.y - pad,
+          width: Math.max(8, b.w + pad * 2),
+          height: Math.max(8, b.h + pad * 2),
+          fill: 'none',
+          stroke: isKey ? '#e0475b' : 'rgba(224, 71, 91, 0.65)',
+          'stroke-width': isKey ? roundNum(2.6 / scale, 2) : 1,
+          'pointer-events': 'none',
+        })
+      );
+    }
+    const cb = getCombinedBounds(shapes);
+    const pad = 6;
+    renderTransformBox({
+      x: cb.x - pad,
+      y: cb.y - pad,
+      w: Math.max(12, cb.w + pad * 2),
+      h: Math.max(12, cb.h + pad * 2),
+      cx: cb.x + cb.w / 2,
+      cy: cb.y + cb.h / 2,
+      rot: 0,
+      isGroup: true,
+    });
+  }
+
+  function renderMarquee(marquee) {
+    overlayEl.appendChild(
+      createSvgEl('rect', {
+        x: Math.min(marquee.start.x, marquee.curr.x),
+        y: Math.min(marquee.start.y, marquee.curr.y),
+        width: Math.abs(marquee.curr.x - marquee.start.x),
+        height: Math.abs(marquee.curr.y - marquee.start.y),
+        fill: 'rgba(224, 71, 91, 0.14)',
+        stroke: '#e0475b',
+        'stroke-width': 1.25,
+        'stroke-dasharray': '4 3',
+        'pointer-events': 'none',
+      })
+    );
+  }
+
+  function renderOverlay() {
+    overlayEl.innerHTML = '';
+    if (state.mode === 'custom') return;
+    renderGridOverlay();
+    renderUserGuides();
+
+    if (state.pendingShapePreview) {
+      const ghost = renderShapeToOverlay(state.pendingShapePreview);
+      if (ghost) overlayEl.appendChild(ghost);
+    }
+
+    if (state.drag?.kind === 'draw' && state.drag.preview) {
+      const previewEl = renderShapeToOverlay(state.drag.preview, { opacity: 0.85 });
+      if (previewEl) overlayEl.appendChild(previewEl);
+
+      if (state.drag.preview.type === 'circle' || state.drag.preview.type === 'ellipse') {
+        renderCenterDot(state.drag.preview.x, state.drag.preview.y);
+      } else if (state.drag.tool === 'polygon') {
+        const r = state.drag.curr
+          ? Math.hypot(state.drag.curr.x - state.drag.start.x, state.drag.curr.y - state.drag.start.y)
+          : 0;
+        renderCenterDot(state.drag.start.x, state.drag.start.y);
+        const b = getShapeBounds(state.drag.preview);
+        renderRotateBadge(`${state.polygonSides} sides · ${roundNum(r, 0)} px`, b.x + b.w / 2, b.y + b.h + 14);
+      } else if (state.drag.tool === 'star') {
+        const r = state.drag.curr
+          ? Math.hypot(state.drag.curr.x - state.drag.start.x, state.drag.curr.y - state.drag.start.y)
+          : 0;
+        renderCenterDot(state.drag.start.x, state.drag.start.y);
+        const b = getShapeBounds(state.drag.preview);
+        renderRotateBadge(`${state.starPoints} pts · ${state.starInner}% · ${roundNum(r, 0)} px`, b.x + b.w / 2, b.y + b.h + 14);
+      }
+    } else if (state.drag?.kind === 'move' && state.drag.previewShapes) {
+      for (const ps of state.drag.previewShapes) {
+        const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
+        if (ghost) overlayEl.appendChild(ghost);
+      }
+      renderSmartGuides();
+      if (state.drag.previewShapes.length === 1) renderSelectionHandles(state.drag.previewShapes[0]);
+      else renderGroupSelectionBox(state.drag.previewShapes);
+      return;
+    } else if (state.drag?.kind === 'rotate' && state.drag.previewShapes) {
+      for (const ps of state.drag.previewShapes) {
+        const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
+        if (ghost) overlayEl.appendChild(ghost);
+      }
+      if (state.drag.previewShapes.length === 1) renderSelectionHandles(state.drag.previewShapes[0]);
+      else renderGroupSelectionBox(state.drag.previewShapes);
+      renderRotateBadge(`${roundNum(state.drag.displayAngle ?? 0, 1)}°`, state.drag.pivot.x, state.drag.pivot.y - 12);
+      return;
+    } else if (state.drag?.kind === 'groupResize' && state.drag.previewShapes) {
+      for (const ps of state.drag.previewShapes) {
+        const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
+        if (ghost) overlayEl.appendChild(ghost);
+      }
+      renderGroupSelectionBox(state.drag.previewShapes);
+      const gb = getCombinedBounds(state.drag.previewShapes);
+      renderRotateBadge(`${roundNum(gb.w, 0)} × ${roundNum(gb.h, 0)}`, gb.x + gb.w / 2, gb.y + gb.h + 14);
+      return;
+    } else if ((state.drag?.kind === 'resize' || state.drag?.kind === 'vertex') && state.drag.previewShape) {
+      const ghost = renderShapeToOverlay(state.drag.previewShape, { opacity: 0.88 });
+      if (ghost) overlayEl.appendChild(ghost);
+      renderSmartGuides();
+      renderSelectionHandles(state.drag.previewShape);
+      if (state.drag.kind === 'resize') {
+        const s = state.drag.previewShape;
+        const b = getShapeBounds(s);
+        const text =
+          s.type === 'line'
+            ? `${roundNum(Math.hypot(s.x2 - s.x1, s.y2 - s.y1), 0)} px`
+            : s.type === 'circle'
+            ? `Ø ${roundNum(s.d, 0)}`
+            : `${roundNum(s.type === 'rect' || s.type === 'ellipse' ? s.w : b.w, 0)} × ${roundNum(
+                s.type === 'rect' || s.type === 'ellipse' ? s.h : b.h,
+                0
+              )}`;
+        renderRotateBadge(text, b.x + b.w / 2, b.y + b.h + 14);
+      }
+      return;
+    } else if (state.drag?.kind === 'marquee') {
+      renderMarquee(state.drag);
+    }
+
+    if (state.penDraft) renderPenDraft();
+
+    const selected = getSelectedShapes();
+    if (selected.length === 1) {
+      renderSelectionHandles(selected[0]);
+      renderRefAnchorMarker(selected);
+    } else if (selected.length > 1) {
+      renderGroupSelectionBox(selected);
+      renderRefAnchorMarker(selected);
+    }
+
+    if (state.tool === 'brush' && !state.drag && state.brushCursor) {
+      const scale = getOverlayStrokeScale();
+      const r = Math.max(2, state.style.brushSize / 2);
+      const col = state.style.fillEnabled ? state.style.fillHex : state.style.strokeEnabled ? state.style.strokeHex : '#ffffff';
+      overlayEl.appendChild(
+        createSvgEl('circle', {
+          cx: state.brushCursor.x,
+          cy: state.brushCursor.y,
+          r,
+          fill: col,
+          'fill-opacity': 0.16,
+          stroke: '#000000',
+          'stroke-width': roundNum(2.2 / scale, 2),
+          'pointer-events': 'none',
+        })
+      );
+      overlayEl.appendChild(
+        createSvgEl('circle', {
+          cx: state.brushCursor.x,
+          cy: state.brushCursor.y,
+          r,
+          fill: 'none',
+          stroke: '#ffffff',
+          'stroke-width': roundNum(1.1 / scale, 2),
+          'stroke-dasharray': `${roundNum(3 / scale, 1)} ${roundNum(3 / scale, 1)}`,
+          'pointer-events': 'none',
+        })
+      );
+    }
+  }
+
+  return {
+    renderOverlay,
+    renderShapeToOverlay,
+    findUserGuideAt,
+    updateGuideVisualInPlace,
+    computeSmartSnap,
+    snapPointToGuides,
+    getOverlayViewportMapping,
+    getOverlayStrokeScale,
+  };
+}

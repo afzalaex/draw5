@@ -32,10 +32,24 @@ import { GENERATIVE_STYLES, convertModelToGenerative } from './generative.js';
 import { modelToSVG, svgToModel } from './svg.js';
 import { createSketchRunner } from './runner.js';
 import { createCodeEditor } from './editor.js';
+import {
+  alignShapeToBounds,
+  buildDraftShape as buildDraftShapeRaw,
+  computeDistributeUpdates,
+  currentStyleForTool as currentStyleForToolRaw,
+  effectiveAlignMode as effectiveAlignModeRaw,
+  getSelectionRotation,
+  getTransformPivot as getTransformPivotRaw,
+  resolveKeyObject as resolveKeyObjectRaw,
+  snapPenPoint,
+} from './tools.js';
+import { createOverlayRenderer } from './overlay.js';
+import { bindHexInput, createInspectorController } from './inspector.js';
+import { createPaletteController } from './palette.js';
+import { createFileIOController, downloadFile } from './file-io.js';
 
 const STORAGE_KEY = 'draw5:v3';
 const THEME_KEY = 'draw5:theme';
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_HISTORY = 50;
 
 const DEFAULT_GENERATIVE_CODE = `const SIZE = 1000;
@@ -170,47 +184,16 @@ const btnModeGen = document.getElementById('btn-mode-gen');
 const btnToggleSvg = document.getElementById('btn-toggle-svg');
 const btnOpenFile = document.getElementById('btn-open-file');
 const menuOpen = document.getElementById('menu-open');
-const btnOpenReplace = document.getElementById('btn-open-replace');
-const btnOpenMerge = document.getElementById('btn-open-merge');
-const fileOpenInput = document.getElementById('file-open-input');
-const dropOverlayEl = document.getElementById('drop-overlay');
 const appToastEl = document.getElementById('app-toast');
 const appToastTextEl = document.getElementById('app-toast-text');
-const btnSave = document.getElementById('btn-save');
-const saveDirtyDotEl = document.getElementById('save-dirty-dot');
-const btnSaveAs = document.getElementById('btn-save-as');
 const btnExport = document.getElementById('btn-export');
 const menuExport = document.getElementById('menu-export');
 const btnExportJs = document.getElementById('btn-export-js');
 const btnExportSvg = document.getElementById('btn-export-svg');
 const btnExportPng = document.getElementById('btn-export-png');
 const btnClear = document.getElementById('btn-clear');
-const btnPalette = document.getElementById('btn-palette');
 const btnShortcuts = document.getElementById('btn-shortcuts');
 const btnTheme = document.getElementById('btn-theme');
-const paletteModalEl = document.getElementById('palette-modal');
-const paletteModalCloseBtn = document.getElementById('palette-modal-close');
-const paletteModalDoneBtn = document.getElementById('palette-modal-done');
-const palModeSharedBtn = document.getElementById('pal-mode-shared');
-const palModeRgbBtn = document.getElementById('pal-mode-rgb');
-const palCountInput = document.getElementById('pal-count');
-const palSharedInputsEl = document.getElementById('pal-shared-inputs');
-const palRgbInputsEl = document.getElementById('pal-rgb-inputs');
-const palMinInput = document.getElementById('pal-min');
-const palMaxInput = document.getElementById('pal-max');
-const palRMinInput = document.getElementById('pal-r-min');
-const palRMaxInput = document.getElementById('pal-r-max');
-const palGMinInput = document.getElementById('pal-g-min');
-const palGMaxInput = document.getElementById('pal-g-max');
-const palBMinInput = document.getElementById('pal-b-min');
-const palBMaxInput = document.getElementById('pal-b-max');
-const palPresetBtns = Array.from(document.querySelectorAll('.palette-preset-btn'));
-const palExprEl = document.getElementById('pal-expr');
-const palCopyExprBtn = document.getElementById('pal-copy-expr');
-const palSwatchesEl = document.getElementById('pal-swatches');
-const palRollBtn = document.getElementById('pal-roll');
-const palCopyHexBtn = document.getElementById('pal-copy-hex');
-const palCopyP5Btn = document.getElementById('pal-copy-p5');
 const shortcutsModalEl = document.getElementById('shortcuts-modal');
 const shortcutsModalCloseBtn = document.getElementById('shortcuts-modal-close');
 const shortcutsModalDoneBtn = document.getElementById('shortcuts-modal-done');
@@ -236,7 +219,7 @@ const btnGuides = document.getElementById('btn-guides');
 const btnAddVGuide = document.getElementById('btn-add-v-guide');
 const btnAddHGuide = document.getElementById('btn-add-h-guide');
 const btnClearGuides = document.getElementById('btn-clear-guides');
-const guidesListEl = document.getElementById('guides-list');
+// guidesListEl owned by src/inspector.js
 
 const btnUndo = document.getElementById('btn-undo');
 const btnRedo = document.getElementById('btn-redo');
@@ -244,26 +227,15 @@ const btnDuplicate = document.getElementById('btn-duplicate');
 const btnDelete = document.getElementById('btn-delete');
 
 // Inspector
-const inspectorEl = document.getElementById('inspector');
-const inspectorBackdropEl = document.getElementById('inspector-backdrop');
-const btnToggleInspector = document.getElementById('btn-toggle-inspector');
-const inspectorCloseBtn = document.getElementById('inspector-close-btn');
-const inspectorCanvasSection = document.getElementById('inspector-canvas-section');
-const inspectorShapeSection = document.getElementById('inspector-shape-section');
 const canvasWInput = document.getElementById('canvas-w');
 const canvasHInput = document.getElementById('canvas-h');
 const bgColorEl = document.getElementById('bg-color');
 const bgHexEl = document.getElementById('bg-hex');
 const gridStepEl = document.getElementById('grid-step');
 
-const inspectorShapeTitle = document.getElementById('inspector-shape-title');
 const btnDeselect = document.getElementById('btn-deselect');
-const inspectorGeomEl = document.getElementById('inspector-geom');
-const inspectorPathRow = document.getElementById('inspector-path-row');
 const shapeClosedEl = document.getElementById('shape-closed');
 const btnEditVertices = document.getElementById('btn-edit-vertices');
-
-const inspectorFillGroup = document.getElementById('inspector-fill-group');
 const inspFillEnabled = document.getElementById('insp-fill-enabled');
 const inspFillColor = document.getElementById('insp-fill-color');
 const inspFillHex = document.getElementById('insp-fill-hex');
@@ -303,8 +275,7 @@ const btnPenClose = document.getElementById('btn-pen-close');
 const btnPenFinish = document.getElementById('btn-pen-finish');
 const btnPenCancel = document.getElementById('btn-pen-cancel');
 
-const layerCountEl = document.getElementById('layer-count');
-const layersListEl = document.getElementById('layers-list');
+// layerCountEl / layersListEl owned by src/inspector.js
 
 // Footer & editors
 const canvasMetaEl = document.getElementById('canvas-meta');
@@ -477,6 +448,63 @@ document.documentElement.setAttribute('data-theme', state.theme);
 let codeDebounceTimer = null;
 let svgDebounceTimer = null;
 let pendingClearTimer = null;
+let toastTimer = null;
+let lastFrameW = 0;
+let lastFrameH = 0;
+let repaintRaf = 0;
+
+let overlayCtrl = null;
+let inspectorCtrl = null;
+let fileIOCtrl = null;
+let paletteCtrl = null;
+
+function showToast(message, variant = 'synced', durationMs = 3600) {
+  if (!appToastEl || !appToastTextEl) return;
+  appToastTextEl.textContent = message;
+  appToastEl.classList.remove('is-custom', 'is-error');
+  if (variant === 'custom') appToastEl.classList.add('is-custom');
+  else if (variant === 'error') appToastEl.classList.add('is-error');
+  appToastEl.hidden = false;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    appToastEl.hidden = true;
+    toastTimer = null;
+  }, durationMs);
+}
+
+const getTransformPivot = (selected) => getTransformPivotRaw(selected, state.refAnchor);
+const resolveKeyObject = (selected) => resolveKeyObjectRaw(selected, state.keyObjectId);
+const effectiveAlignMode = (selected) => effectiveAlignModeRaw(selected, state.alignTo);
+const currentStyleForTool = (tool) => currentStyleForToolRaw(tool, state.style);
+const buildDraftShape = (tool, start, curr, points, style, shiftKey = false) =>
+  buildDraftShapeRaw(tool, start, curr, points, style, {
+    shiftKey,
+    polygonSides: state.polygonSides,
+    starPoints: state.starPoints,
+    starInner: state.starInner,
+    brushSize: state.style.brushSize,
+  });
+
+const renderOverlay = () => overlayCtrl?.renderOverlay();
+const findUserGuideAt = (cx, cy, tol) => overlayCtrl?.findUserGuideAt(cx, cy, tol) || null;
+const updateGuideVisualInPlace = (guide) => overlayCtrl?.updateGuideVisualInPlace(guide);
+const computeSmartSnap = (bounds, excludeIds) => overlayCtrl?.computeSmartSnap(bounds, excludeIds) || { dx: 0, dy: 0, guides: [] };
+const snapPointToGuides = (pt, excludeIds) => overlayCtrl?.snapPointToGuides(pt, excludeIds) || { x: pt.x, y: pt.y, guides: [] };
+
+const syncInspectorVisibility = () => inspectorCtrl?.syncInspectorVisibility();
+const setInspectorOpen = (open) => inspectorCtrl?.setInspectorOpen(open);
+const syncInspector = () => inspectorCtrl?.syncInspector();
+const syncAlignUI = (selected) => inspectorCtrl?.syncAlignUI(selected);
+const syncDistributeButtons = (selected) => inspectorCtrl?.syncDistributeButtons(selected);
+const syncRefAnchorUI = () => inspectorCtrl?.syncRefAnchorUI();
+const renderGuidesList = () => inspectorCtrl?.renderGuidesList();
+const getDistributeGapValue = () => (inspectorCtrl ? inspectorCtrl.getDistributeGapValue() : null);
+
+const activeFileLink = () => (fileIOCtrl ? fileIOCtrl.activeFileLink() : state.fileLinks.model);
+const isFileDirty = () => (fileIOCtrl ? fileIOCtrl.isFileDirty() : false);
+const syncSaveUI = () => fileIOCtrl?.syncSaveUI();
+const saveToPc = (opts) => fileIOCtrl?.saveToPc(opts);
+const openFilePicker = (opts) => fileIOCtrl?.openFilePicker(opts);
 
 // ── Helpers ──────────────────────────────────────────────────────
 function persistState() {
@@ -725,8 +753,20 @@ function fitSketchFrame() {
   const availW = Math.max(80, rect.width - padX);
   const availH = Math.max(80, rect.height - padY);
   const scale = Math.min(availW / w, availH / h);
-  sketchFrameEl.style.width = `${Math.floor(w * scale)}px`;
-  sketchFrameEl.style.height = `${Math.floor(h * scale)}px`;
+  const nextW = Math.floor(w * scale);
+  const nextH = Math.floor(h * scale);
+  if (nextW === lastFrameW && nextH === lastFrameH) return;
+  lastFrameW = nextW;
+  lastFrameH = nextH;
+  sketchFrameEl.style.width = `${nextW}px`;
+  sketchFrameEl.style.height = `${nextH}px`;
+  if (state.mode === 'model' && typeof runner !== 'undefined') {
+    if (repaintRaf) cancelAnimationFrame(repaintRaf);
+    repaintRaf = requestAnimationFrame(() => {
+      repaintRaf = 0;
+      runner.repaint();
+    });
+  }
 }
 
 function clearConsole() {
@@ -761,34 +801,6 @@ function appendConsole(level, message) {
 function flashCustomBanner() {}
 
 // ── Inspector & Layers Sync ──────────────────────────────────────
-function syncInspectorVisibility() {
-  const isNarrow = window.innerWidth <= 960;
-  inspectorEl.hidden = !state.inspectorOpen;
-  if (btnToggleInspector) {
-    btnToggleInspector.setAttribute('aria-expanded', String(state.inspectorOpen));
-    btnToggleInspector.setAttribute('aria-pressed', String(state.inspectorOpen));
-  }
-  if (inspectorBackdropEl) {
-    inspectorBackdropEl.hidden = !(state.inspectorOpen && isNarrow);
-  }
-  fitSketchFrame();
-}
-
-function setInspectorOpen(open) {
-  state.inspectorOpen = Boolean(open);
-  syncInspectorVisibility();
-}
-
-if (btnToggleInspector) {
-  btnToggleInspector.addEventListener('click', () => setInspectorOpen(!state.inspectorOpen));
-}
-if (inspectorCloseBtn) {
-  inspectorCloseBtn.addEventListener('click', () => setInspectorOpen(false));
-}
-if (inspectorBackdropEl) {
-  inspectorBackdropEl.addEventListener('click', () => setInspectorOpen(false));
-}
-
 function syncStyleControlsFromSelection() {
   if (polygonSidesWrapEl) {
     polygonSidesWrapEl.hidden = state.tool !== 'polygon' || state.mode === 'custom';
@@ -857,1667 +869,7 @@ function syncStyleControlsFromSelection() {
   syncInspector();
 }
 
-function buildGeomField(label, value, onCommit) {
-  const wrap = document.createElement('label');
-  wrap.className = 'num-field';
-  const lbl = document.createElement('span');
-  lbl.textContent = label;
-  const input = document.createElement('input');
-  input.type = 'number';
-  input.step = '1';
-  input.value = String(roundNum(value, 0));
-  input.addEventListener('change', () => {
-    const num = Number(input.value);
-    if (Number.isFinite(num)) onCommit(roundNum(num, 0));
-  });
-  wrap.append(lbl, input);
-  return wrap;
-}
-
-function getTransformPivot(selected) {
-  if (!selected || selected.length === 0) return { x: 0, y: 0 };
-  if (selected.length === 1) {
-    const s = selected[0];
-    if (s.type === 'rect' || s.type === 'ellipse') {
-      const cx = s.type === 'rect' ? s.x + s.w / 2 : s.x;
-      const cy = s.type === 'rect' ? s.y + s.h / 2 : s.y;
-      const ox = (state.refAnchor.x - 0.5) * s.w;
-      const oy = (state.refAnchor.y - 0.5) * s.h;
-      const rot = Number(s.rotation) || 0;
-      if (rot) {
-        const [rx, ry] = rotatePoint(cx + ox, cy + oy, cx, cy, rot);
-        return { x: rx, y: ry };
-      }
-      return { x: cx + ox, y: cy + oy };
-    }
-  }
-  const cb = getCombinedBounds(selected);
-  return {
-    x: cb.x + cb.w * state.refAnchor.x,
-    y: cb.y + cb.h * state.refAnchor.y,
-  };
-}
-
-function scaleBoxFromAnchor(shape, targetW, targetH) {
-  const cx = shape.type === 'rect' ? shape.x + shape.w / 2 : shape.x;
-  const cy = shape.type === 'rect' ? shape.y + shape.h / 2 : shape.y;
-  const ox = (state.refAnchor.x - 0.5) * shape.w;
-  const oy = (state.refAnchor.y - 0.5) * shape.h;
-  const rot = Number(shape.rotation) || 0;
-  const [anchorX, anchorY] = rot ? rotatePoint(cx + ox, cy + oy, cx, cy, rot) : [cx + ox, cy + oy];
-  const nox = (state.refAnchor.x - 0.5) * targetW;
-  const noy = (state.refAnchor.y - 0.5) * targetH;
-  const [roffX, roffY] = rot ? rotatePoint(nox, noy, 0, 0, rot) : [nox, noy];
-  const ncx = anchorX - roffX;
-  const ncy = anchorY - roffY;
-  if (shape.type === 'rect') {
-    shape.x = roundNum(ncx - targetW / 2, 1);
-    shape.y = roundNum(ncy - targetH / 2, 1);
-  } else {
-    shape.x = roundNum(ncx, 1);
-    shape.y = roundNum(ncy, 1);
-  }
-  shape.w = roundNum(targetW, 1);
-  shape.h = roundNum(targetH, 1);
-}
-
-function resolveKeyObject(selected) {
-  if (!selected || selected.length < 2) return null;
-  if (state.keyObjectId) {
-    const match = selected.find((s) => s.id === state.keyObjectId);
-    if (match) return match;
-  }
-  return selected[0];
-}
-
-function effectiveAlignMode(selected) {
-  if (!selected || selected.length < 2) return 'canvas';
-  if (state.alignTo === 'key') return 'key';
-  if (state.alignTo === 'selection') return 'selection';
-  return 'canvas';
-}
-
-function alignShapeToBounds(shape, mode, tb) {
-  const b = getShapeBounds(shape);
-  let dx = 0;
-  let dy = 0;
-  switch (mode) {
-    case 'left': dx = tb.x - b.x; break;
-    case 'centerX': dx = tb.x + tb.w / 2 - (b.x + b.w / 2); break;
-    case 'right': dx = tb.x + tb.w - (b.x + b.w); break;
-    case 'top': dy = tb.y - b.y; break;
-    case 'centerY': dy = tb.y + tb.h / 2 - (b.y + b.h / 2); break;
-    case 'bottom': dy = tb.y + tb.h - (b.y + b.h); break;
-  }
-  return dx !== 0 || dy !== 0 ? translateShape(shape, dx, dy) : shape;
-}
-
-function getDistributeGapValue() {
-  if (!distributeGapInput) return null;
-  const raw = distributeGapInput.value.trim();
-  if (raw === '') return null;
-  const num = Number(raw);
-  return Number.isFinite(num) && num >= 0 ? num : null;
-}
-
-function syncDistributeButtons(selected) {
-  if (distributeGapInput) distributeGapInput.disabled = selected.length < 2;
-  const hasGap = getDistributeGapValue() !== null;
-  for (const btn of distributeButtons) {
-    const kind = btn.dataset.distribute;
-    if (kind === 'spaceX' || kind === 'spaceY') {
-      btn.disabled = hasGap ? selected.length < 2 : selected.length < 3;
-    } else {
-      btn.disabled = selected.length < 3;
-    }
-  }
-}
-
-function syncAlignUI(selected) {
-  if (alignToModeEl) {
-    const multi = selected.length >= 2;
-    const selOpt = alignToModeEl.querySelector('option[value="selection"]');
-    const keyOpt = alignToModeEl.querySelector('option[value="key"]');
-    if (selOpt) selOpt.disabled = !multi;
-    if (keyOpt) keyOpt.disabled = !multi;
-    alignToModeEl.value = effectiveAlignMode(selected);
-  }
-  if (alignKeyHintEl) {
-    if (selected.length >= 2 && state.alignTo === 'key') {
-      const keyShape = resolveKeyObject(selected);
-      if (keyShape) {
-        state.keyObjectId = keyShape.id;
-        alignKeyHintEl.textContent = `Key: ${getShapeLabel(keyShape)} · Alt+click selected to change`;
-        alignKeyHintEl.hidden = false;
-      } else {
-        alignKeyHintEl.hidden = true;
-      }
-    } else {
-      alignKeyHintEl.hidden = true;
-    }
-  }
-  syncDistributeButtons(selected);
-}
-
-function syncRefAnchorUI() {
-  for (const dot of refAnchorDots) {
-    const ax = Number(dot.dataset.ax);
-    const ay = Number(dot.dataset.ay);
-    const active = Math.abs(ax - state.refAnchor.x) < 0.01 && Math.abs(ay - state.refAnchor.y) < 0.01;
-    dot.classList.toggle('active', active);
-    dot.setAttribute('aria-pressed', String(active));
-  }
-  if (btnLockAspect) {
-    btnLockAspect.setAttribute('aria-pressed', String(state.lockAspect));
-    btnLockAspect.classList.toggle('active', state.lockAspect);
-  }
-}
-
-function getSelectionRotation(shapes) {
-  if (!shapes || shapes.length === 0) return null;
-  const first = roundNum(Number(shapes[0].rotation) || 0, 1);
-  if (shapes.length === 1) return first;
-  const allMatch = shapes.every((s) => Math.abs((Number(s.rotation) || 0) - first) < 0.15);
-  return allMatch ? first : null;
-}
-
-function syncInspector() {
-  // Canvas section always updated
-  const w = roundNum(state.model.width, 0);
-  const h = roundNum(state.model.height, 0);
-  if (document.activeElement !== canvasWInput) canvasWInput.value = String(w);
-  if (document.activeElement !== canvasHInput) canvasHInput.value = String(h);
-  const bgHex = rgbToHex(state.model.background || [0, 0, 0]);
-  bgColorEl.value = bgHex;
-  if (document.activeElement !== bgHexEl) bgHexEl.value = bgHex;
-  gridStepEl.value = String(state.gridStep);
-  renderGuidesList();
-
-  const selected = getSelectedShapes();
-  const shape = selected.length === 1 ? selected[0] : null;
-  const primary = selected[0] || null;
-  inspectorCanvasSection.hidden = selected.length > 0;
-  inspectorShapeSection.hidden = selected.length === 0;
-  btnClear.textContent = state.mode === 'custom' ? 'Clear top' : 'Clear';
-
-  if (selected.length > 0) {
-    inspectorShapeTitle.textContent =
-      selected.length > 1 ? `${selected.length} selected` : getShapeLabel(shape);
-    inspDel.textContent = selected.length > 1 ? `Delete (${selected.length})` : 'Delete';
-    inspectorGeomEl.innerHTML = '';
-    inspectorGeomEl.hidden = false;
-    inspectorPathRow.hidden = true;
-
-    if (shape) {
-      const mutateGeom = (fn) => {
-        pushHistory();
-        fn(shape);
-        applyActiveChange({ run: true, previewShape: shape });
-      };
-
-      if (shape.type === 'circle') {
-        const pivot = getTransformPivot([shape]);
-        inspectorGeomEl.append(
-          buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
-          buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
-          buildGeomField('D', shape.d, (v) => {
-            const targetD = Math.max(2, v);
-            const f = targetD / Math.max(1, shape.d);
-            mutateGeom((s) => {
-              const scaled = scaleShape(s, f, f, pivot.x, pivot.y);
-              s.x = scaled.x;
-              s.y = scaled.y;
-              s.d = scaled.d;
-            });
-          })
-        );
-      } else if (shape.type === 'ellipse') {
-        inspectorGeomEl.append(
-          buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
-          buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
-          buildGeomField('W', shape.w, (v) => {
-            const nw = Math.max(2, v);
-            const nh = state.lockAspect ? Math.max(2, (nw * shape.h) / Math.max(1, shape.w)) : shape.h;
-            mutateGeom((s) => scaleBoxFromAnchor(s, nw, nh));
-          }),
-          buildGeomField('H', shape.h, (v) => {
-            const nh = Math.max(2, v);
-            const nw = state.lockAspect ? Math.max(2, (nh * shape.w) / Math.max(1, shape.h)) : shape.w;
-            mutateGeom((s) => scaleBoxFromAnchor(s, nw, nh));
-          })
-        );
-      } else if (shape.type === 'rect') {
-        inspectorGeomEl.append(
-          buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
-          buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v))),
-          buildGeomField('W', shape.w, (v) => {
-            const nw = Math.max(2, v);
-            const nh = state.lockAspect ? Math.max(2, (nw * shape.h) / Math.max(1, shape.w)) : shape.h;
-            mutateGeom((s) => scaleBoxFromAnchor(s, nw, nh));
-          }),
-          buildGeomField('H', shape.h, (v) => {
-            const nh = Math.max(2, v);
-            const nw = state.lockAspect ? Math.max(2, (nh * shape.w) / Math.max(1, shape.h)) : shape.w;
-            mutateGeom((s) => scaleBoxFromAnchor(s, nw, nh));
-          })
-        );
-      } else if (shape.type === 'line') {
-        inspectorGeomEl.append(
-          buildGeomField('X1', shape.x1, (v) => mutateGeom((s) => (s.x1 = v))),
-          buildGeomField('Y1', shape.y1, (v) => mutateGeom((s) => (s.y1 = v))),
-          buildGeomField('X2', shape.x2, (v) => mutateGeom((s) => (s.x2 = v))),
-          buildGeomField('Y2', shape.y2, (v) => mutateGeom((s) => (s.y2 = v)))
-        );
-      } else if (shape.type === 'path') {
-        const b = getShapeBounds(shape);
-        const pivot = getTransformPivot([shape]);
-        const fields = [
-          buildGeomField('X', b.x, (v) => {
-            const dx = v - b.x;
-            mutateGeom((s) => {
-              s.points = s.points.map(([px, py]) => [roundNum(px + dx, 0), py]);
-            });
-          }),
-          buildGeomField('Y', b.y, (v) => {
-            const dy = v - b.y;
-            mutateGeom((s) => {
-              s.points = s.points.map(([px, py]) => [px, roundNum(py + dy, 0)]);
-            });
-          }),
-        ];
-        if (b.w >= 1) {
-          fields.push(
-            buildGeomField('W', b.w, (v) => {
-              const targetW = Math.max(2, v);
-              const sx = targetW / Math.max(1, b.w);
-              const sy = state.lockAspect ? sx : 1;
-              mutateGeom((s) => {
-                const scaled = scaleShape(s, sx, sy, pivot.x, pivot.y);
-                s.points = scaled.points;
-              });
-            })
-          );
-        }
-        if (b.h >= 1) {
-          fields.push(
-            buildGeomField('H', b.h, (v) => {
-              const targetH = Math.max(2, v);
-              const sy = targetH / Math.max(1, b.h);
-              const sx = state.lockAspect ? sy : 1;
-              mutateGeom((s) => {
-                const scaled = scaleShape(s, sx, sy, pivot.x, pivot.y);
-                s.points = scaled.points;
-              });
-            })
-          );
-        }
-        inspectorGeomEl.append(...fields);
-      }
-
-      const isPath = shape.type === 'path';
-      inspectorPathRow.hidden = !isPath;
-      if (isPath) {
-        shapeClosedEl.checked = Boolean(shape.closed);
-        shapeClosedEl.disabled = (shape.points || []).length < 3;
-        btnEditVertices.classList.toggle('active', state.vertexEditMode);
-        btnEditVertices.textContent = state.vertexEditMode ? 'Done pts' : `Edit pts (${shape.points.length})`;
-      }
-      if (document.activeElement !== inspRotationInput) {
-        inspRotationInput.value = String(roundNum(Number(shape.rotation) || 0, 1));
-        inspRotationInput.placeholder = '';
-        inspRotationInput.title = 'Rotation in degrees';
-      }
-    } else {
-      // Multi-selection group bounds X, Y, W, H
-      const cb = getCombinedBounds(selected);
-      const pivot = getTransformPivot(selected);
-      const mutateGroup = (fn) => {
-        pushHistory();
-        const shapes = getActiveShapes();
-        const idSet = new Set(state.selectedIds);
-        for (let i = 0; i < shapes.length; i++) {
-          if (idSet.has(shapes[i].id)) shapes[i] = fn(shapes[i]);
-        }
-        applyActiveChange({ run: true });
-      };
-      inspectorGeomEl.append(
-        buildGeomField('X', cb.x, (v) => mutateGroup((s) => translateShape(s, v - cb.x, 0))),
-        buildGeomField('Y', cb.y, (v) => mutateGroup((s) => translateShape(s, 0, v - cb.y))),
-        buildGeomField('W', cb.w, (v) => {
-          const sx = Math.max(2, v) / Math.max(1, cb.w);
-          const sy = state.lockAspect ? sx : 1;
-          mutateGroup((s) => scaleShape(s, sx, sy, pivot.x, pivot.y));
-        }),
-        buildGeomField('H', cb.h, (v) => {
-          const sy = Math.max(2, v) / Math.max(1, cb.h);
-          const sx = state.lockAspect ? sy : 1;
-          mutateGroup((s) => scaleShape(s, sx, sy, pivot.x, pivot.y));
-        })
-      );
-      if (document.activeElement !== inspRotationInput) {
-        const sharedRot = getSelectionRotation(selected);
-        if (sharedRot !== null) {
-          inspRotationInput.value = String(sharedRot);
-          inspRotationInput.placeholder = '';
-          inspRotationInput.title = 'Rotation in degrees';
-        } else {
-          inspRotationInput.value = '';
-          inspRotationInput.placeholder = 'mix';
-          inspRotationInput.title = 'Mixed angles (enter degrees to rotate group)';
-        }
-      }
-    }
-    if (document.activeElement !== inspScaleInput) {
-      inspScaleInput.value = '100';
-    }
-
-    const allLines = selected.every((s) => s.type === 'line');
-    inspectorFillGroup.hidden = allLines;
-    if (!allLines) {
-      const fillable = selected.find((s) => s.type !== 'line') || primary;
-      inspFillEnabled.checked = Boolean(fillable.fill);
-      if (fillable.fill) {
-        const fh = rgbToHex(fillable.fill);
-        inspFillColor.value = fh;
-        if (document.activeElement !== inspFillHex) inspFillHex.value = fh;
-      }
-      inspFillColor.disabled = !fillable.fill;
-      inspFillHex.disabled = !fillable.fill;
-      const fa = fillable.fill ? getColorAlphaPercent(fillable.fill) : 100;
-      inspFillAlpha.value = String(fa);
-      inspFillAlpha.disabled = !fillable.fill;
-      inspFillAlphaVal.textContent = `${fa}%`;
-    }
-
-    inspStrokeEnabled.checked = Boolean(primary.stroke);
-    if (primary.stroke) {
-      const sh = rgbToHex(primary.stroke);
-      inspStrokeColor.value = sh;
-      if (document.activeElement !== inspStrokeHex) inspStrokeHex.value = sh;
-    }
-    inspStrokeColor.disabled = !primary.stroke;
-    inspStrokeHex.disabled = !primary.stroke;
-    const sw = roundNum(primary.strokeWeight ?? 2, 0);
-    inspStrokeWeight.value = String(Math.max(0, Math.min(32, sw)));
-    inspStrokeWeight.disabled = !primary.stroke;
-    inspStrokeWeightVal.textContent = String(sw);
-    const sa = primary.stroke ? getColorAlphaPercent(primary.stroke) : 100;
-    inspStrokeAlpha.value = String(sa);
-    inspStrokeAlpha.disabled = !primary.stroke;
-    inspStrokeAlphaVal.textContent = `${sa}%`;
-    syncRefAnchorUI();
-    syncAlignUI(selected);
-  }
-
-  renderLayersList();
-}
-
-function renderGuidesList() {
-  guidesListEl.innerHTML = '';
-  btnClearGuides.hidden = state.userGuides.length === 0;
-  for (const g of state.userGuides) {
-    const row = document.createElement('div');
-    row.className = 'guide-row';
-
-    const axis = document.createElement('span');
-    axis.className = 'guide-axis';
-    axis.textContent = g.axis === 'x' ? 'V' : 'H';
-
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.step = '1';
-    input.value = String(roundNum(g.pos, 0));
-    input.dataset.guideInput = g.id;
-    input.setAttribute('aria-label', `${g.axis === 'x' ? 'Vertical' : 'Horizontal'} guide position`);
-    const applyGuideInput = (persist = false) => {
-      const val = Number(input.value);
-      if (Number.isFinite(val)) {
-        g.pos = roundNum(val, 0);
-        if (persist) persistState();
-        renderOverlay();
-      }
-    };
-    input.addEventListener('input', () => applyGuideInput(false));
-    input.addEventListener('change', () => applyGuideInput(true));
-
-    const rm = document.createElement('button');
-    rm.type = 'button';
-    rm.className = 'guide-rm-btn';
-    rm.title = 'Remove guide';
-    rm.textContent = '×';
-    rm.addEventListener('click', () => {
-      state.userGuides = state.userGuides.filter((item) => item.id !== g.id);
-      persistState();
-      renderGuidesList();
-      renderOverlay();
-    });
-
-    row.append(axis, input, rm);
-    guidesListEl.appendChild(row);
-  }
-}
-
-function renderLayersList() {
-  layersListEl.innerHTML = '';
-  const shapes = getActiveShapes();
-  layerCountEl.textContent = String(shapes.length);
-
-  if (shapes.length === 0 && state.mode !== 'custom') {
-    const empty = document.createElement('div');
-    empty.className = 'layer-empty';
-    empty.textContent = 'No shapes yet. Draw on the canvas or pick a preset.';
-    layersListEl.appendChild(empty);
-    return;
-  }
-
-  // Front-to-back display order (last item in array draws on top)
-  for (let i = shapes.length - 1; i >= 0; i--) {
-    const shape = shapes[i];
-    const row = document.createElement('div');
-    row.className = 'layer-item';
-    if (isSelected(shape.id)) row.classList.add('selected');
-    row.setAttribute('role', 'option');
-    row.setAttribute('aria-selected', String(isSelected(shape.id)));
-
-    const swatch = document.createElement('span');
-    swatch.className = 'layer-swatch';
-    const previewColor = shape.fill || shape.stroke;
-    swatch.style.background = previewColor ? formatCssColor(previewColor) : 'transparent';
-
-    const name = document.createElement('span');
-    name.className = 'layer-name';
-    name.textContent = `${getShapeLabel(shape)} ${i + 1}`;
-
-    const actions = document.createElement('div');
-    actions.className = 'layer-actions';
-
-    const btnUp = document.createElement('button');
-    btnUp.type = 'button';
-    btnUp.className = 'layer-act-btn';
-    btnUp.title = 'Bring forward';
-    btnUp.textContent = '↑';
-    btnUp.disabled = i === shapes.length - 1;
-    btnUp.addEventListener('click', (e) => {
-      e.stopPropagation();
-      reorderShape(shape.id, 1);
-    });
-
-    const btnDown = document.createElement('button');
-    btnDown.type = 'button';
-    btnDown.className = 'layer-act-btn';
-    btnDown.title = 'Send backward';
-    btnDown.textContent = '↓';
-    btnDown.disabled = i === 0;
-    btnDown.addEventListener('click', (e) => {
-      e.stopPropagation();
-      reorderShape(shape.id, -1);
-    });
-
-    const btnRm = document.createElement('button');
-    btnRm.type = 'button';
-    btnRm.className = 'layer-act-btn';
-    btnRm.title = 'Delete shape';
-    btnRm.textContent = '×';
-    btnRm.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setSelection([shape.id]);
-      deleteSelected();
-    });
-
-    actions.append(btnUp, btnDown, btnRm);
-    row.append(swatch, name, actions);
-    row.addEventListener('click', (e) => {
-      setTool('select');
-      if (e.shiftKey) {
-        toggleSelection(shape.id);
-      } else {
-        setSelection([shape.id]);
-      }
-      syncStyleControlsFromSelection();
-      updateMeta();
-      renderOverlay();
-    });
-    layersListEl.appendChild(row);
-  }
-
-  if (state.mode === 'custom') {
-    const baseRow = document.createElement('div');
-    baseRow.className = 'layer-item layer-item-base';
-    const baseName = document.createElement('span');
-    baseName.className = 'layer-name';
-    baseName.textContent = 'Generative sketch';
-    const baseTag = document.createElement('span');
-    baseTag.className = 'layer-base-tag';
-    baseTag.textContent = 'code';
-    baseRow.append(baseName, baseTag);
-    layersListEl.appendChild(baseRow);
-  }
-}
-
-// ── SVG Overlay Rendering (Grid, Guides, Preview, Handles) ───────
-function createSvgEl(tag, attrs = {}) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    el.setAttribute(k, String(v));
-  }
-  return el;
-}
-
-function renderShapeToOverlay(shape, extraAttrs = {}) {
-  const fill = shape.type === 'line' ? 'none' : formatCssColor(shape.fill);
-  const stroke = formatCssColor(shape.stroke);
-  const base = {
-    fill,
-    stroke,
-    'stroke-width': shape.stroke ? shape.strokeWeight ?? 2 : 0,
-    'stroke-linecap': 'round',
-    'stroke-linejoin': 'round',
-    ...extraAttrs,
-  };
-
-  switch (shape.type) {
-    case 'circle':
-      return createSvgEl('circle', { cx: shape.x, cy: shape.y, r: shape.d / 2, ...base });
-    case 'ellipse': {
-      const rot = Number(shape.rotation) || 0;
-      const tf = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${shape.x} ${shape.y})` } : {};
-      return createSvgEl('ellipse', { cx: shape.x, cy: shape.y, rx: shape.w / 2, ry: shape.h / 2, ...tf, ...base });
-    }
-    case 'rect': {
-      const rot = Number(shape.rotation) || 0;
-      const cx = shape.x + shape.w / 2;
-      const cy = shape.y + shape.h / 2;
-      const tf = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${cx} ${cy})` } : {};
-      return createSvgEl('rect', { x: shape.x, y: shape.y, width: shape.w, height: shape.h, ...tf, ...base });
-    }
-    case 'line':
-      return createSvgEl('line', {
-        x1: shape.x1,
-        y1: shape.y1,
-        x2: shape.x2,
-        y2: shape.y2,
-        ...base,
-        fill: 'none',
-      });
-    case 'path': {
-      const rawPts = shape.points || [];
-      if (rawPts.length === 1) {
-        const [px, py] = rawPts[0];
-        const dotColor = shape.stroke ? stroke : formatCssColor(shape.fill || [255, 255, 255]);
-        return createSvgEl('circle', {
-          cx: px,
-          cy: py,
-          r: Math.max(1.5, (shape.strokeWeight ?? 2) / 2),
-          fill: dotColor,
-          stroke: 'none',
-          ...extraAttrs,
-        });
-      }
-      const pts = rawPts.map(([x, y]) => `${x},${y}`).join(' ');
-      return createSvgEl(shape.closed ? 'polygon' : 'polyline', { points: pts, ...base });
-    }
-    default:
-      return null;
-  }
-}
-
-function renderGridOverlay() {
-  if (!state.showGrid) return;
-  const w = Number(state.model.width) || 800;
-  const h = Number(state.model.height) || 600;
-  const step = Math.max(5, Number(state.gridStep) || 20);
-  const g = createSvgEl('g', { 'pointer-events': 'none' });
-  for (let x = step; x < w; x += step) {
-    g.appendChild(
-      createSvgEl('line', {
-        x1: x,
-        y1: 0,
-        x2: x,
-        y2: h,
-        stroke: 'var(--color-grid)',
-        'stroke-width': x === w / 2 ? 1.2 : 0.75,
-      })
-    );
-  }
-  for (let y = step; y < h; y += step) {
-    g.appendChild(
-      createSvgEl('line', {
-        x1: 0,
-        y1: y,
-        x2: w,
-        y2: y,
-        stroke: 'var(--color-grid)',
-        'stroke-width': y === h / 2 ? 1.2 : 0.75,
-      })
-    );
-  }
-  overlayEl.appendChild(g);
-}
-
-function getOverlayViewportMapping() {
-  const rect = overlayEl.getBoundingClientRect();
-  const { width: w, height: h } = getDisplaySize();
-  const scale = Math.min(rect.width / Math.max(1, w), rect.height / Math.max(1, h));
-  const offsetX = rect.left + (rect.width - w * scale) / 2;
-  const offsetY = rect.top + (rect.height - h * scale) / 2;
-  return { rect, w, h, scale: Math.max(0.05, scale), offsetX, offsetY };
-}
-
-function getOverlayStrokeScale() {
-  return Math.max(0.2, getOverlayViewportMapping().scale);
-}
-
-function findUserGuideAt(clientX, clientY, tolerancePx = 10) {
-  if (!state.showGuides || state.mode === 'custom') return null;
-  if (state.userGuides.length === 0) return null;
-  const { rect, w, h, scale, offsetX, offsetY } = getOverlayViewportMapping();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  let best = null;
-  let bestDist = tolerancePx;
-  for (const guide of state.userGuides) {
-    const pos = Number(guide.pos);
-    if (!Number.isFinite(pos)) continue;
-    const isVert = guide.axis === 'x';
-    const clampedPos = Math.max(0, Math.min(isVert ? w : h, pos));
-    const screenCoord = isVert ? offsetX + clampedPos * scale : offsetY + clampedPos * scale;
-    const dist = Math.abs((isVert ? clientX : clientY) - screenCoord);
-    if (dist <= bestDist) {
-      bestDist = dist;
-      best = guide;
-    }
-  }
-  return best;
-}
-
-function createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale) {
-  const thickness = roundNum(4 / scale, 1);
-  if (isVert) {
-    grp.appendChild(
-      createSvgEl('rect', {
-        x: pos - tickLen / 2,
-        y: 0,
-        width: tickLen,
-        height: thickness,
-        fill: strokeColor,
-        'pointer-events': 'none',
-        'data-guide-tick': 'start',
-      })
-    );
-    grp.appendChild(
-      createSvgEl('rect', {
-        x: pos - tickLen / 2,
-        y: h - thickness,
-        width: tickLen,
-        height: thickness,
-        fill: strokeColor,
-        'pointer-events': 'none',
-        'data-guide-tick': 'end',
-      })
-    );
-  } else {
-    grp.appendChild(
-      createSvgEl('rect', {
-        x: 0,
-        y: pos - tickLen / 2,
-        width: thickness,
-        height: tickLen,
-        fill: strokeColor,
-        'pointer-events': 'none',
-        'data-guide-tick': 'start',
-      })
-    );
-    grp.appendChild(
-      createSvgEl('rect', {
-        x: w - thickness,
-        y: pos - tickLen / 2,
-        width: thickness,
-        height: tickLen,
-        fill: strokeColor,
-        'pointer-events': 'none',
-        'data-guide-tick': 'end',
-      })
-    );
-  }
-}
-
-function updateGuideVisualInPlace(guide) {
-  const grp = overlayEl.querySelector(`g[data-guide-group="${guide.id}"]`);
-  if (!grp) {
-    renderOverlay();
-    return;
-  }
-  const { width: w, height: h } = getDisplaySize();
-  const scale = getOverlayStrokeScale();
-  const tickLen = roundNum(6 / scale, 1);
-  const thickness = roundNum(4 / scale, 1);
-  const pos = Number(guide.pos);
-  const isVert = guide.axis === 'x';
-  const limit = isVert ? w : h;
-  const willRemove = pos <= 0 || pos >= limit;
-  const strokeColor = willRemove ? '#e0475b' : '#7cc4ff';
-  const strokeW = roundNum(1.8 / scale, 2);
-
-  const line = grp.querySelector(`line[data-guide-id="${guide.id}"]`);
-  if (line) {
-    line.setAttribute('x1', String(isVert ? pos : 0));
-    line.setAttribute('y1', String(isVert ? 0 : pos));
-    line.setAttribute('x2', String(isVert ? pos : w));
-    line.setAttribute('y2', String(isVert ? h : pos));
-    line.setAttribute('stroke', strokeColor);
-    line.setAttribute('stroke-width', String(strokeW));
-    line.removeAttribute('stroke-dasharray');
-  }
-
-  let startTick = grp.querySelector('rect[data-guide-tick="start"]');
-  let endTick = grp.querySelector('rect[data-guide-tick="end"]');
-  if (!startTick || !endTick) {
-    createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
-    startTick = grp.querySelector('rect[data-guide-tick="start"]');
-    endTick = grp.querySelector('rect[data-guide-tick="end"]');
-  }
-  if (startTick && endTick) {
-    if (isVert) {
-      startTick.setAttribute('x', String(pos - tickLen / 2));
-      startTick.setAttribute('y', '0');
-      startTick.setAttribute('width', String(tickLen));
-      startTick.setAttribute('height', String(thickness));
-      endTick.setAttribute('x', String(pos - tickLen / 2));
-      endTick.setAttribute('y', String(h - thickness));
-      endTick.setAttribute('width', String(tickLen));
-      endTick.setAttribute('height', String(thickness));
-    } else {
-      startTick.setAttribute('x', '0');
-      startTick.setAttribute('y', String(pos - tickLen / 2));
-      startTick.setAttribute('width', String(thickness));
-      startTick.setAttribute('height', String(tickLen));
-      endTick.setAttribute('x', String(w - thickness));
-      endTick.setAttribute('y', String(pos - tickLen / 2));
-      endTick.setAttribute('width', String(thickness));
-      endTick.setAttribute('height', String(tickLen));
-    }
-    startTick.setAttribute('fill', strokeColor);
-    endTick.setAttribute('fill', strokeColor);
-  }
-}
-
-function renderUserGuides() {
-  if (!state.showGuides || state.userGuides.length === 0) return;
-  const { width: w, height: h } = getDisplaySize();
-  const scale = getOverlayStrokeScale();
-  const dash = `${roundNum(6 / scale, 1)} ${roundNum(4 / scale, 1)}`;
-  const tickLen = roundNum(6 / scale, 1);
-  const activeGuideId = state.drag?.kind === 'guide' ? state.drag.guideId : null;
-
-  const root = createSvgEl('g', { 'pointer-events': 'none' });
-  for (const guide of state.userGuides) {
-    const pos = Number(guide.pos);
-    if (!Number.isFinite(pos)) continue;
-    const isVert = guide.axis === 'x';
-    const limit = isVert ? w : h;
-    const isActive = guide.id === activeGuideId;
-    const isHovered = !activeGuideId && guide.id === state.hoveredGuideId;
-    const willRemove = isActive && (pos <= 0 || pos >= limit);
-    const strokeColor = willRemove ? '#e0475b' : isActive || isHovered ? '#7cc4ff' : '#4da6ff';
-    const strokeW = roundNum((isActive || isHovered ? 1.8 : 1.25) / scale, 2);
-
-    const grp = createSvgEl('g', {
-      'data-guide-group': guide.id,
-      'pointer-events': 'none',
-    });
-
-    const lineAttrs = {
-      x1: isVert ? pos : 0,
-      y1: isVert ? 0 : pos,
-      x2: isVert ? pos : w,
-      y2: isVert ? h : pos,
-      stroke: strokeColor,
-      'stroke-width': strokeW,
-      'pointer-events': 'none',
-      'data-guide-id': guide.id,
-    };
-    if (!isActive && !isHovered) {
-      lineAttrs['stroke-dasharray'] = dash;
-    }
-    grp.appendChild(createSvgEl('line', lineAttrs));
-
-    if (isActive || isHovered) {
-      createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
-    }
-    root.appendChild(grp);
-  }
-  overlayEl.appendChild(root);
-}
-
-function renderSmartGuides() {
-  if (!state.showGuides || state.smartGuides.length === 0) return;
-  const scale = getOverlayStrokeScale();
-  const strokeW = roundNum(1.15 / scale, 2);
-  const dash = `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`;
-  const dotR = roundNum(2.5 / scale, 2);
-
-  for (const g of state.smartGuides) {
-    const color = g.kind === 'guide' ? '#4da6ff' : '#e0475b';
-    const isVert = g.axis === 'x';
-    overlayEl.appendChild(
-      createSvgEl('line', {
-        x1: isVert ? g.pos : g.start,
-        y1: isVert ? g.start : g.pos,
-        x2: isVert ? g.pos : g.end,
-        y2: isVert ? g.end : g.pos,
-        stroke: color,
-        'stroke-width': strokeW,
-        'stroke-dasharray': dash,
-        'pointer-events': 'none',
-      })
-    );
-    if (g.kind === 'shape') {
-      overlayEl.appendChild(
-        createSvgEl('circle', {
-          cx: isVert ? g.pos : g.start,
-          cy: isVert ? g.start : g.pos,
-          r: dotR,
-          fill: color,
-          'pointer-events': 'none',
-        })
-      );
-      overlayEl.appendChild(
-        createSvgEl('circle', {
-          cx: isVert ? g.pos : g.end,
-          cy: isVert ? g.end : g.pos,
-          r: dotR,
-          fill: color,
-          'pointer-events': 'none',
-        })
-      );
-    }
-  }
-}
-
-function computeSmartSnap(movingBounds, excludeIds) {
-  const { width: w, height: h } = getDisplaySize();
-  const tol = Math.max(6, Math.round(w / 120));
-  const exclude = new Set(excludeIds);
-
-  const xTargets = [
-    { pos: 0, start: 0, end: h, kind: 'canvas' },
-    { pos: w / 2, start: 0, end: h, kind: 'canvas' },
-    { pos: w, start: 0, end: h, kind: 'canvas' },
-  ];
-  const yTargets = [
-    { pos: 0, start: 0, end: w, kind: 'canvas' },
-    { pos: h / 2, start: 0, end: w, kind: 'canvas' },
-    { pos: h, start: 0, end: w, kind: 'canvas' },
-  ];
-
-  for (const ug of state.userGuides) {
-    if (ug.axis === 'x') xTargets.push({ pos: ug.pos, start: 0, end: h, kind: 'guide' });
-    else yTargets.push({ pos: ug.pos, start: 0, end: w, kind: 'guide' });
-  }
-
-  for (const s of getActiveShapes()) {
-    if (exclude.has(s.id)) continue;
-    const b = getShapeBounds(s);
-    const xEdges = [b.x, b.x + b.w / 2, b.x + b.w];
-    const yEdges = [b.y, b.y + b.h / 2, b.y + b.h];
-    for (const pos of xEdges) {
-      xTargets.push({
-        pos,
-        start: Math.min(b.y, movingBounds.y),
-        end: Math.max(b.y + b.h, movingBounds.y + movingBounds.h),
-        kind: 'shape',
-      });
-    }
-    for (const pos of yEdges) {
-      yTargets.push({
-        pos,
-        start: Math.min(b.x, movingBounds.x),
-        end: Math.max(b.x + b.w, movingBounds.x + movingBounds.w),
-        kind: 'shape',
-      });
-    }
-  }
-
-  const mX = [movingBounds.x, movingBounds.x + movingBounds.w / 2, movingBounds.x + movingBounds.w];
-  const mY = [movingBounds.y, movingBounds.y + movingBounds.h / 2, movingBounds.y + movingBounds.h];
-
-  let bestX = null;
-  for (const edge of mX) {
-    for (const t of xTargets) {
-      const diff = t.pos - edge;
-      const ad = Math.abs(diff);
-      if (ad <= tol && (!bestX || ad < bestX.dist)) {
-        bestX = { diff, dist: ad, guide: { axis: 'x', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
-      }
-    }
-  }
-
-  let bestY = null;
-  for (const edge of mY) {
-    for (const t of yTargets) {
-      const diff = t.pos - edge;
-      const ad = Math.abs(diff);
-      if (ad <= tol && (!bestY || ad < bestY.dist)) {
-        bestY = { diff, dist: ad, guide: { axis: 'y', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
-      }
-    }
-  }
-
-  const guides = [];
-  if (bestX) guides.push(bestX.guide);
-  if (bestY) guides.push(bestY.guide);
-
-  return {
-    dx: bestX ? bestX.diff : 0,
-    dy: bestY ? bestY.diff : 0,
-    guides,
-  };
-}
-
-function snapPointToGuides(pt, excludeIds) {
-  const { width: w, height: h } = getDisplaySize();
-  const tol = Math.max(6, Math.round(w / 120));
-  const exclude = new Set(excludeIds);
-
-  const xLines = [
-    { pos: 0, start: 0, end: h, kind: 'canvas' },
-    { pos: w / 2, start: 0, end: h, kind: 'canvas' },
-    { pos: w, start: 0, end: h, kind: 'canvas' },
-  ];
-  const yLines = [
-    { pos: 0, start: 0, end: w, kind: 'canvas' },
-    { pos: h / 2, start: 0, end: w, kind: 'canvas' },
-    { pos: h, start: 0, end: w, kind: 'canvas' },
-  ];
-
-  for (const ug of state.userGuides) {
-    if (ug.axis === 'x') xLines.push({ pos: ug.pos, start: 0, end: h, kind: 'guide' });
-    else yLines.push({ pos: ug.pos, start: 0, end: w, kind: 'guide' });
-  }
-
-  for (const s of getActiveShapes()) {
-    if (exclude.has(s.id)) continue;
-    const b = getShapeBounds(s);
-    for (const pos of [b.x, b.x + b.w / 2, b.x + b.w]) {
-      xLines.push({ pos, start: Math.min(b.y, pt.y), end: Math.max(b.y + b.h, pt.y), kind: 'shape' });
-    }
-    for (const pos of [b.y, b.y + b.h / 2, b.y + b.h]) {
-      yLines.push({ pos, start: Math.min(b.x, pt.x), end: Math.max(b.x + b.w, pt.x), kind: 'shape' });
-    }
-  }
-
-  let bx = null;
-  for (const t of xLines) {
-    const ad = Math.abs(t.pos - pt.x);
-    if (ad <= tol && (!bx || ad < bx.dist)) bx = { dist: ad, t };
-  }
-  let by = null;
-  for (const t of yLines) {
-    const ad = Math.abs(t.pos - pt.y);
-    if (ad <= tol && (!by || ad < by.dist)) by = { dist: ad, t };
-  }
-
-  const guides = [];
-  if (bx) guides.push({ axis: 'x', ...bx.t });
-  if (by) guides.push({ axis: 'y', ...by.t });
-
-  return {
-    x: bx ? bx.t.pos : pt.x,
-    y: by ? by.t.pos : pt.y,
-    guides,
-  };
-}
-
-function getHandleSize() {
-  const rect = overlayEl.getBoundingClientRect();
-  const w = Number(state.model.width) || 800;
-  const scale = Math.max(0.2, rect.width / w);
-  return roundNum(7 / scale, 1);
-}
-
-function renderHandleSquare(cx, cy, cursor, dataAttrs = {}, accent = false) {
-  const sz = getHandleSize();
-  const el = createSvgEl('rect', {
-    x: cx - sz / 2,
-    y: cy - sz / 2,
-    width: sz,
-    height: sz,
-    fill: accent ? '#e0475b' : '#000000',
-    stroke: '#ffffff',
-    'stroke-width': sz * 0.22,
-    style: `cursor: ${cursor}`,
-    ...dataAttrs,
-  });
-  return el;
-}
-
-function renderRotateBadge(text, x, y) {
-  const scale = getOverlayStrokeScale();
-  const fontSize = roundNum(11 / scale, 1);
-  const padX = roundNum(6 / scale, 1);
-  const h = roundNum(18 / scale, 1);
-  const w = roundNum(Math.max(36 / scale, (text.length * 6.8) / scale + padX * 2), 1);
-  const { width: cw, height: ch } = getDisplaySize();
-  const bx = Math.max(4 / scale, Math.min(cw - w - 4 / scale, x - w / 2));
-  const by = Math.max(4 / scale, Math.min(ch - h - 4 / scale, y));
-  overlayEl.appendChild(
-    createSvgEl('rect', {
-      x: bx,
-      y: by,
-      width: w,
-      height: h,
-      fill: '#000000',
-      stroke: '#e0475b',
-      'stroke-width': roundNum(1 / scale, 2),
-      'pointer-events': 'none',
-    })
-  );
-  const label = createSvgEl('text', {
-    x: bx + w / 2,
-    y: by + h * 0.68,
-    fill: '#ffffff',
-    'font-size': fontSize,
-    'font-family': 'JetBrains Mono, ui-monospace, monospace',
-    'text-anchor': 'middle',
-    'pointer-events': 'none',
-  });
-  label.textContent = text;
-  overlayEl.appendChild(label);
-}
-
-function renderTransformBox({ x, y, w, h, cx, cy, rot = 0, isGroup = false }) {
-  const scale = getOverlayStrokeScale();
-  const sz = getHandleSize();
-  const stemLen = roundNum(22 / scale, 1);
-  const rotHandleR = roundNum(sz * 0.56, 2);
-  const grpAttrs = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${cx} ${cy})` } : {};
-  const g = createSvgEl('g', grpAttrs);
-
-  g.appendChild(
-    createSvgEl('rect', {
-      x,
-      y,
-      width: w,
-      height: h,
-      fill: 'none',
-      stroke: '#000000',
-      'stroke-width': roundNum(2.4 / scale, 2),
-      'pointer-events': 'none',
-    })
-  );
-  g.appendChild(
-    createSvgEl('rect', {
-      x,
-      y,
-      width: w,
-      height: h,
-      fill: 'none',
-      stroke: '#ffffff',
-      'stroke-width': roundNum(1.2 / scale, 2),
-      'stroke-dasharray': `${roundNum(5 / scale, 1)} ${roundNum(4 / scale, 1)}`,
-      'pointer-events': 'none',
-    })
-  );
-
-  // Rotate handle stem + lollipop circle (auto-flips below bottom edge if clipped near top)
-  const topMidX = x + w / 2;
-  const [, worldTopY] = rot ? rotatePoint(topMidX, y - stemLen - rotHandleR, cx, cy, rot) : [topMidX, y - stemLen - rotHandleR];
-  const flipDown = !rot && worldTopY < rotHandleR + 4 / scale;
-  const stemY1 = flipDown ? y + h : y;
-  const stemY2 = flipDown ? y + h + stemLen : y - stemLen;
-
-  g.appendChild(
-    createSvgEl('line', {
-      x1: topMidX,
-      y1: stemY1,
-      x2: topMidX,
-      y2: stemY2,
-      stroke: '#000000',
-      'stroke-width': roundNum(2.4 / scale, 2),
-      'pointer-events': 'none',
-    })
-  );
-  g.appendChild(
-    createSvgEl('line', {
-      x1: topMidX,
-      y1: stemY1,
-      x2: topMidX,
-      y2: stemY2,
-      stroke: '#ffffff',
-      'stroke-width': roundNum(1.2 / scale, 2),
-      'pointer-events': 'none',
-    })
-  );
-  g.appendChild(
-    createSvgEl('circle', {
-      cx: topMidX,
-      cy: stemY2,
-      r: rotHandleR,
-      fill: '#e0475b',
-      stroke: '#ffffff',
-      'stroke-width': roundNum(sz * 0.2, 2),
-      style: 'cursor: grab',
-      'data-handle': 'rotate',
-      ...(isGroup ? { 'data-group-handle': '1' } : {}),
-    })
-  );
-
-  const handles = [
-    ['nw', x, y, 'nwse-resize'],
-    ['n', x + w / 2, y, 'ns-resize'],
-    ['ne', x + w, y, 'nesw-resize'],
-    ['e', x + w, y + h / 2, 'ew-resize'],
-    ['se', x + w, y + h, 'nwse-resize'],
-    ['s', x + w / 2, y + h, 'ns-resize'],
-    ['sw', x, y + h, 'nesw-resize'],
-    ['w', x, y + h / 2, 'ew-resize'],
-  ];
-  for (const [key, hx, hy, cur] of handles) {
-    const attrs = { 'data-handle': key };
-    if (isGroup) attrs['data-group-handle'] = '1';
-    g.appendChild(renderHandleSquare(hx, hy, cur, attrs));
-  }
-
-  overlayEl.appendChild(g);
-}
-
-function renderSelectionHandles(shape) {
-  if (state.vertexEditMode && shape.type === 'path') {
-    const pts = shape.points || [];
-    const scale = getOverlayStrokeScale();
-    if (pts.length >= 2) {
-      const pathEl = createSvgEl(shape.closed ? 'polygon' : 'polyline', {
-        points: pts.map(([x, y]) => `${x},${y}`).join(' '),
-        fill: 'none',
-        stroke: '#e0475b',
-        'stroke-width': roundNum(1.5 / scale, 2),
-        'stroke-dasharray': `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`,
-        'pointer-events': 'none',
-      });
-      overlayEl.appendChild(pathEl);
-
-      // Midpoint + handles to insert new vertices along any segment
-      const segCount = shape.closed ? pts.length : pts.length - 1;
-      const midR = roundNum(4.5 / scale, 2);
-      for (let i = 0; i < segCount; i++) {
-        const a = pts[i];
-        const b = pts[(i + 1) % pts.length];
-        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / scale) continue;
-        const mx = (a[0] + b[0]) / 2;
-        const my = (a[1] + b[1]) / 2;
-        overlayEl.appendChild(
-          createSvgEl('circle', {
-            cx: mx,
-            cy: my,
-            r: midR,
-            fill: '#000000',
-            stroke: '#e0475b',
-            'stroke-width': roundNum(1.2 / scale, 2),
-            style: 'cursor: copy',
-            'data-insert-edge': String(i),
-          })
-        );
-      }
-    }
-
-    for (let i = 0; i < pts.length; i++) {
-      overlayEl.appendChild(
-        renderHandleSquare(
-          pts[i][0],
-          pts[i][1],
-          'crosshair',
-          { 'data-vertex-index': String(i) },
-          true
-        )
-      );
-    }
-    return;
-  }
-
-  if (shape.type === 'line') {
-    overlayEl.appendChild(
-      createSvgEl('line', {
-        x1: shape.x1,
-        y1: shape.y1,
-        x2: shape.x2,
-        y2: shape.y2,
-        stroke: '#e0475b',
-        'stroke-width': 1.25,
-        'stroke-dasharray': '4 3',
-        'pointer-events': 'none',
-      })
-    );
-    overlayEl.appendChild(renderHandleSquare(shape.x1, shape.y1, 'crosshair', { 'data-handle': 'p1' }, true));
-    overlayEl.appendChild(renderHandleSquare(shape.x2, shape.y2, 'crosshair', { 'data-handle': 'p2' }, true));
-    return;
-  }
-
-  const pad = 6;
-  if (shape.type === 'rect') {
-    const cx = shape.x + shape.w / 2;
-    const cy = shape.y + shape.h / 2;
-    renderTransformBox({
-      x: shape.x - pad,
-      y: shape.y - pad,
-      w: Math.max(12, shape.w + pad * 2),
-      h: Math.max(12, shape.h + pad * 2),
-      cx,
-      cy,
-      rot: Number(shape.rotation) || 0,
-    });
-    return;
-  }
-  if (shape.type === 'ellipse') {
-    renderTransformBox({
-      x: shape.x - shape.w / 2 - pad,
-      y: shape.y - shape.h / 2 - pad,
-      w: Math.max(12, shape.w + pad * 2),
-      h: Math.max(12, shape.h + pad * 2),
-      cx: shape.x,
-      cy: shape.y,
-      rot: Number(shape.rotation) || 0,
-    });
-    return;
-  }
-
-  const b = getShapeBounds(shape);
-  renderTransformBox({
-    x: b.x - pad,
-    y: b.y - pad,
-    w: Math.max(12, b.w + pad * 2),
-    h: Math.max(12, b.h + pad * 2),
-    cx: b.x + b.w / 2,
-    cy: b.y + b.h / 2,
-    rot: 0,
-  });
-}
-
-function renderPenDraft() {
-  const draft = state.penDraft;
-  if (!draft || draft.points.length === 0) return;
-
-  const scale = getOverlayStrokeScale();
-  const sz = getHandleSize();
-  const strokeCol = state.style.strokeEnabled ? state.style.strokeHex : '#ffffff';
-  const fillCol = state.style.fillEnabled ? hexToRgb(state.style.fillHex) : null;
-  const sw = Math.max(1, Number(state.style.strokeWeight) || 2);
-  const first = draft.points[0];
-  const isClosing = Boolean(draft.closingHover && draft.points.length >= 3);
-
-  // Live fill preview when 3+ points and fill is enabled
-  if (draft.points.length >= 3 && fillCol) {
-    const previewPts = isClosing || !draft.hover ? draft.points : [...draft.points, [draft.hover.x, draft.hover.y]];
-    overlayEl.appendChild(
-      createSvgEl('polygon', {
-        points: previewPts.map(([x, y]) => `${x},${y}`).join(' '),
-        fill: formatCssColor([fillCol[0], fillCol[1], fillCol[2], 72]),
-        stroke: 'none',
-        'pointer-events': 'none',
-      })
-    );
-  }
-
-  // Placed segments in real stroke color/weight so the user sees live ink immediately
-  if (draft.points.length >= 2) {
-    overlayEl.appendChild(
-      createSvgEl('polyline', {
-        points: draft.points.map(([x, y]) => `${x},${y}`).join(' '),
-        fill: 'none',
-        stroke: strokeCol,
-        'stroke-width': sw,
-        'stroke-linecap': 'round',
-        'stroke-linejoin': 'round',
-        'pointer-events': 'none',
-      })
-    );
-  } else {
-    // Even a single placed anchor renders a visible live dot immediately
-    overlayEl.appendChild(
-      createSvgEl('circle', {
-        cx: first[0],
-        cy: first[1],
-        r: Math.max(2, sw / 2),
-        fill: strokeCol,
-        stroke: 'none',
-        'pointer-events': 'none',
-      })
-    );
-  }
-
-  // Rubber-band preview segment to cursor (snaps to start anchor when closing)
-  if (draft.hover) {
-    const last = draft.points[draft.points.length - 1];
-    const target = isClosing ? first : [draft.hover.x, draft.hover.y];
-    overlayEl.appendChild(
-      createSvgEl('line', {
-        x1: last[0],
-        y1: last[1],
-        x2: target[0],
-        y2: target[1],
-        stroke: '#e0475b',
-        'stroke-width': roundNum(1.6 / scale, 2),
-        'stroke-dasharray': `${roundNum(5 / scale, 1)} ${roundNum(4 / scale, 1)}`,
-        'pointer-events': 'none',
-      })
-    );
-  }
-
-  // Illustrator-style closing ring around anchor #0 when ready/hovering to close
-  if (isClosing) {
-    overlayEl.appendChild(
-      createSvgEl('circle', {
-        cx: first[0],
-        cy: first[1],
-        r: roundNum(sz * 1.15, 2),
-        fill: 'rgba(224, 71, 91, 0.2)',
-        stroke: '#e0475b',
-        'stroke-width': roundNum(1.8 / scale, 2),
-        'pointer-events': 'none',
-      })
-    );
-  }
-
-  for (let i = 0; i < draft.points.length; i++) {
-    const [px, py] = draft.points[i];
-    const isStart = i === 0 && draft.points.length >= 3;
-    overlayEl.appendChild(
-      createSvgEl('rect', {
-        x: px - sz / 2,
-        y: py - sz / 2,
-        width: sz,
-        height: sz,
-        fill: isStart ? '#e0475b' : '#ffffff',
-        stroke: '#000000',
-        'stroke-width': roundNum(1.5 / scale, 2),
-        'pointer-events': 'none',
-      })
-    );
-  }
-}
-
-function renderRefAnchorMarker(selected) {
-  if (!selected || selected.length === 0) return;
-  if (Math.abs(state.refAnchor.x - 0.5) < 0.01 && Math.abs(state.refAnchor.y - 0.5) < 0.01) return;
-  const pivot = getTransformPivot(selected);
-  const scale = getOverlayStrokeScale();
-  const r = roundNum(4.5 / scale, 2);
-  const arm = roundNum(8 / scale, 2);
-  const g = createSvgEl('g', { 'pointer-events': 'none' });
-  g.appendChild(
-    createSvgEl('line', {
-      x1: pivot.x - arm,
-      y1: pivot.y,
-      x2: pivot.x + arm,
-      y2: pivot.y,
-      stroke: '#e0475b',
-      'stroke-width': roundNum(1.4 / scale, 2),
-    })
-  );
-  g.appendChild(
-    createSvgEl('line', {
-      x1: pivot.x,
-      y1: pivot.y - arm,
-      x2: pivot.x,
-      y2: pivot.y + arm,
-      stroke: '#e0475b',
-      'stroke-width': roundNum(1.4 / scale, 2),
-    })
-  );
-  g.appendChild(
-    createSvgEl('circle', {
-      cx: pivot.x,
-      cy: pivot.y,
-      r,
-      fill: '#ffffff',
-      stroke: '#e0475b',
-      'stroke-width': roundNum(1.6 / scale, 2),
-    })
-  );
-  overlayEl.appendChild(g);
-}
-
-function renderGroupSelectionBox(shapes) {
-  const scale = getOverlayStrokeScale();
-  const keyShape = state.alignTo === 'key' && shapes.length >= 2 ? resolveKeyObject(shapes) : null;
-  for (const s of shapes) {
-    const isKey = keyShape && s.id === keyShape.id;
-    const pad = isKey ? 4 : 3;
-    if (isKey && (s.type === 'rect' || s.type === 'ellipse') && (Number(s.rotation) || 0)) {
-      const cx = s.type === 'rect' ? s.x + s.w / 2 : s.x;
-      const cy = s.type === 'rect' ? s.y + s.h / 2 : s.y;
-      const rx = s.type === 'rect' ? s.x - pad : s.x - s.w / 2 - pad;
-      const ry = s.type === 'rect' ? s.y - pad : s.y - s.h / 2 - pad;
-      const g = createSvgEl('g', {
-        transform: `rotate(${Number(s.rotation) || 0} ${cx} ${cy})`,
-        'pointer-events': 'none',
-      });
-      g.appendChild(
-        createSvgEl('rect', {
-          x: rx,
-          y: ry,
-          width: Math.max(10, s.w + pad * 2),
-          height: Math.max(10, s.h + pad * 2),
-          fill: 'none',
-          stroke: '#e0475b',
-          'stroke-width': roundNum(2.6 / scale, 2),
-        })
-      );
-      overlayEl.appendChild(g);
-      continue;
-    }
-    const b = getShapeBounds(s);
-    overlayEl.appendChild(
-      createSvgEl('rect', {
-        x: b.x - pad,
-        y: b.y - pad,
-        width: Math.max(8, b.w + pad * 2),
-        height: Math.max(8, b.h + pad * 2),
-        fill: 'none',
-        stroke: isKey ? '#e0475b' : 'rgba(224, 71, 91, 0.65)',
-        'stroke-width': isKey ? roundNum(2.6 / scale, 2) : 1,
-        'pointer-events': 'none',
-      })
-    );
-  }
-  const cb = getCombinedBounds(shapes);
-  const pad = 6;
-  renderTransformBox({
-    x: cb.x - pad,
-    y: cb.y - pad,
-    w: Math.max(12, cb.w + pad * 2),
-    h: Math.max(12, cb.h + pad * 2),
-    cx: cb.x + cb.w / 2,
-    cy: cb.y + cb.h / 2,
-    rot: 0,
-    isGroup: true,
-  });
-}
-
-function renderMarquee(marquee) {
-  const x = Math.min(marquee.start.x, marquee.curr.x);
-  const y = Math.min(marquee.start.y, marquee.curr.y);
-  const w = Math.abs(marquee.curr.x - marquee.start.x);
-  const h = Math.abs(marquee.curr.y - marquee.start.y);
-  overlayEl.appendChild(
-    createSvgEl('rect', {
-      x,
-      y,
-      width: w,
-      height: h,
-      fill: 'rgba(224, 71, 91, 0.14)',
-      stroke: '#e0475b',
-      'stroke-width': 1.25,
-      'stroke-dasharray': '4 3',
-      'pointer-events': 'none',
-    })
-  );
-}
-
-function renderOverlay() {
-  overlayEl.innerHTML = '';
-  if (state.mode === 'custom') return;
-  renderGridOverlay();
-  renderUserGuides();
-
-  if (state.pendingShapePreview) {
-    const ghost = renderShapeToOverlay(state.pendingShapePreview);
-    if (ghost) overlayEl.appendChild(ghost);
-  }
-
-  if (state.drag?.kind === 'draw' && state.drag.preview) {
-    const previewEl = renderShapeToOverlay(state.drag.preview, { opacity: 0.85 });
-    if (previewEl) overlayEl.appendChild(previewEl);
-
-    if (state.drag.preview.type === 'circle' || state.drag.preview.type === 'ellipse') {
-      overlayEl.appendChild(
-        createSvgEl('rect', {
-          x: state.drag.preview.x - 3,
-          y: state.drag.preview.y - 3,
-          width: 6,
-          height: 6,
-          fill: '#e0475b',
-          stroke: '#ffffff',
-          'stroke-width': 1.2,
-        })
-      );
-    } else if (state.drag.tool === 'polygon') {
-      const r = state.drag.curr
-        ? Math.hypot(state.drag.curr.x - state.drag.start.x, state.drag.curr.y - state.drag.start.y)
-        : 0;
-      overlayEl.appendChild(
-        createSvgEl('rect', {
-          x: state.drag.start.x - 3,
-          y: state.drag.start.y - 3,
-          width: 6,
-          height: 6,
-          fill: '#e0475b',
-          stroke: '#ffffff',
-          'stroke-width': 1.2,
-        })
-      );
-      const b = getShapeBounds(state.drag.preview);
-      renderRotateBadge(`${state.polygonSides} sides · ${roundNum(r, 0)} px`, b.x + b.w / 2, b.y + b.h + 14);
-    } else if (state.drag.tool === 'star') {
-      const r = state.drag.curr
-        ? Math.hypot(state.drag.curr.x - state.drag.start.x, state.drag.curr.y - state.drag.start.y)
-        : 0;
-      overlayEl.appendChild(
-        createSvgEl('rect', {
-          x: state.drag.start.x - 3,
-          y: state.drag.start.y - 3,
-          width: 6,
-          height: 6,
-          fill: '#e0475b',
-          stroke: '#ffffff',
-          'stroke-width': 1.2,
-        })
-      );
-      const b = getShapeBounds(state.drag.preview);
-      renderRotateBadge(
-        `${state.starPoints} pts · ${state.starInner}% · ${roundNum(r, 0)} px`,
-        b.x + b.w / 2,
-        b.y + b.h + 14
-      );
-    }
-  } else if (state.drag?.kind === 'move' && state.drag.previewShapes) {
-    for (const ps of state.drag.previewShapes) {
-      const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
-      if (ghost) overlayEl.appendChild(ghost);
-    }
-    renderSmartGuides();
-    if (state.drag.previewShapes.length === 1) {
-      renderSelectionHandles(state.drag.previewShapes[0]);
-    } else {
-      renderGroupSelectionBox(state.drag.previewShapes);
-    }
-    return;
-  } else if (state.drag?.kind === 'rotate' && state.drag.previewShapes) {
-    for (const ps of state.drag.previewShapes) {
-      const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
-      if (ghost) overlayEl.appendChild(ghost);
-    }
-    if (state.drag.previewShapes.length === 1) {
-      renderSelectionHandles(state.drag.previewShapes[0]);
-    } else {
-      renderGroupSelectionBox(state.drag.previewShapes);
-    }
-    renderRotateBadge(`${roundNum(state.drag.displayAngle ?? 0, 1)}°`, state.drag.pivot.x, state.drag.pivot.y - 12);
-    return;
-  } else if (state.drag?.kind === 'groupResize' && state.drag.previewShapes) {
-    for (const ps of state.drag.previewShapes) {
-      const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
-      if (ghost) overlayEl.appendChild(ghost);
-    }
-    renderGroupSelectionBox(state.drag.previewShapes);
-    const gb = getCombinedBounds(state.drag.previewShapes);
-    renderRotateBadge(`${roundNum(gb.w, 0)} × ${roundNum(gb.h, 0)}`, gb.x + gb.w / 2, gb.y + gb.h + 14);
-    return;
-  } else if ((state.drag?.kind === 'resize' || state.drag?.kind === 'vertex') && state.drag.previewShape) {
-    const ghost = renderShapeToOverlay(state.drag.previewShape, { opacity: 0.88 });
-    if (ghost) overlayEl.appendChild(ghost);
-    renderSmartGuides();
-    renderSelectionHandles(state.drag.previewShape);
-    if (state.drag.kind === 'resize') {
-      const s = state.drag.previewShape;
-      const b = getShapeBounds(s);
-      const text =
-        s.type === 'line'
-          ? `${roundNum(Math.hypot(s.x2 - s.x1, s.y2 - s.y1), 0)} px`
-          : s.type === 'circle'
-          ? `Ø ${roundNum(s.d, 0)}`
-          : `${roundNum(s.type === 'rect' || s.type === 'ellipse' ? s.w : b.w, 0)} × ${roundNum(
-              s.type === 'rect' || s.type === 'ellipse' ? s.h : b.h,
-              0
-            )}`;
-      renderRotateBadge(text, b.x + b.w / 2, b.y + b.h + 14);
-    }
-    return;
-  } else if (state.drag?.kind === 'marquee') {
-    renderMarquee(state.drag);
-  }
-
-  if (state.penDraft) {
-    renderPenDraft();
-  }
-
-  const selected = getSelectedShapes();
-  if (selected.length === 1) {
-    renderSelectionHandles(selected[0]);
-    renderRefAnchorMarker(selected);
-  } else if (selected.length > 1) {
-    renderGroupSelectionBox(selected);
-    renderRefAnchorMarker(selected);
-  }
-
-  if (state.tool === 'brush' && !state.drag && state.brushCursor) {
-    const scale = getOverlayStrokeScale();
-    const r = Math.max(2, state.style.brushSize / 2);
-    const col = state.style.fillEnabled ? state.style.fillHex : state.style.strokeEnabled ? state.style.strokeHex : '#ffffff';
-    overlayEl.appendChild(
-      createSvgEl('circle', {
-        cx: state.brushCursor.x,
-        cy: state.brushCursor.y,
-        r,
-        fill: col,
-        'fill-opacity': 0.16,
-        stroke: '#000000',
-        'stroke-width': roundNum(2.2 / scale, 2),
-        'pointer-events': 'none',
-      })
-    );
-    overlayEl.appendChild(
-      createSvgEl('circle', {
-        cx: state.brushCursor.x,
-        cy: state.brushCursor.y,
-        r,
-        fill: 'none',
-        stroke: '#ffffff',
-        'stroke-width': roundNum(1.1 / scale, 2),
-        'stroke-dasharray': `${roundNum(3 / scale, 1)} ${roundNum(3 / scale, 1)}`,
-        'pointer-events': 'none',
-      })
-    );
-  }
-}
+// Inspector (src/inspector.js) & Overlay (src/overlay.js) initialized below
 
 // ── Sandboxed Runner & Editors ───────────────────────────────────
 const runner = createSketchRunner({
@@ -2787,288 +1139,7 @@ function snapMovedShapeToCenter(shape) {
   return dx !== 0 || dy !== 0 ? translateShape(shape, dx, dy) : shape;
 }
 
-function currentStyleForTool(tool) {
-  const stroke = state.style.strokeEnabled ? hexToRgb(state.style.strokeHex) : null;
-  const fill = state.style.fillEnabled ? hexToRgb(state.style.fillHex) : null;
-  const strokeWeight = state.style.strokeWeight;
-
-  if (tool === 'line') {
-    return {
-      fill: null,
-      stroke: stroke || hexToRgb(state.style.strokeHex) || [255, 255, 255],
-      strokeWeight,
-    };
-  }
-  if (tool === 'pencil' || tool === 'pen') {
-    return {
-      fill: null,
-      stroke: stroke || [255, 255, 255],
-      strokeWeight,
-    };
-  }
-  if (tool === 'brush') {
-    return {
-      fill: fill || stroke || [255, 255, 255],
-      stroke: null,
-      strokeWeight: 0,
-    };
-  }
-  return {
-    fill: fill || (!stroke ? [255, 255, 255] : null),
-    stroke,
-    strokeWeight,
-  };
-}
-
-function buildBrushStrokePolygon(samples, baseSize = 18) {
-  const maxR = Math.max(2, baseSize * 0.5);
-  if (!samples || samples.length === 0) return [];
-
-  // Single click / tiny drag becomes a smooth round paint dab
-  let totalDist = 0;
-  for (let i = 1; i < samples.length; i++) {
-    totalDist += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
-  }
-  if (samples.length === 1 || totalDist < 3) {
-    const cx = samples[0].x;
-    const cy = samples[0].y;
-    const ring = [];
-    const segs = 12;
-    for (let i = 0; i < segs; i++) {
-      const a = (Math.PI * 2 * i) / segs;
-      ring.push([roundNum(cx + Math.cos(a) * maxR, 1), roundNum(cy + Math.sin(a) * maxR, 1)]);
-    }
-    return ring;
-  }
-
-  // Smooth speed-responsive radii with subtle start/end taper
-  const n = samples.length;
-  const radii = new Array(n);
-  let prevR = maxR * 0.55;
-  for (let i = 0; i < n; i++) {
-    let targetR = maxR;
-    if (i > 0) {
-      const dx = samples[i].x - samples[i - 1].x;
-      const dy = samples[i].y - samples[i - 1].y;
-      const dt = Math.max(8, samples[i].t - samples[i - 1].t);
-      const speed = Math.hypot(dx, dy) / dt; // px per ms
-      const factor = Math.max(0.38, Math.min(1, 1.08 - speed * 0.36));
-      targetR = maxR * factor;
-    }
-    // Taper smoothly near ends
-    const edgeT = Math.min(i / Math.max(1, n * 0.14), (n - 1 - i) / Math.max(1, n * 0.14), 1);
-    const taper = 0.35 + 0.65 * edgeT;
-    const r = prevR * 0.55 + targetR * taper * 0.45;
-    radii[i] = Math.max(1.2, r);
-    prevR = r;
-  }
-
-  const left = [];
-  const right = [];
-  let lastNx = 0;
-  let lastNy = -1;
-  for (let i = 0; i < n; i++) {
-    const prev = samples[Math.max(0, i - 1)];
-    const next = samples[Math.min(n - 1, i + 1)];
-    const dx = next.x - prev.x;
-    const dy = next.y - prev.y;
-    const len = Math.hypot(dx, dy);
-    if (len > 0.001) {
-      lastNx = -dy / len;
-      lastNy = dx / len;
-    }
-    const r = radii[i];
-    left.push([roundNum(samples[i].x + lastNx * r, 1), roundNum(samples[i].y + lastNy * r, 1)]);
-    right.push([roundNum(samples[i].x - lastNx * r, 1), roundNum(samples[i].y - lastNy * r, 1)]);
-  }
-
-  // Round caps at end and start
-  const endS = samples[n - 1];
-  const endPrev = samples[n - 2];
-  const endAng = Math.atan2(endS.y - endPrev.y, endS.x - endPrev.x);
-  const endR = radii[n - 1];
-  const endCap = [];
-  for (let s = 1; s <= 3; s++) {
-    const a = endAng + Math.PI / 2 - (Math.PI * s) / 4;
-    endCap.push([roundNum(endS.x + Math.cos(a) * endR, 1), roundNum(endS.y + Math.sin(a) * endR, 1)]);
-  }
-
-  const startS = samples[0];
-  const startNext = samples[1];
-  const startAng = Math.atan2(startS.y - startNext.y, startS.x - startNext.x);
-  const startR = radii[0];
-  const startCap = [];
-  for (let s = 1; s <= 3; s++) {
-    const a = startAng + Math.PI / 2 - (Math.PI * s) / 4;
-    startCap.push([roundNum(startS.x + Math.cos(a) * startR, 1), roundNum(startS.y + Math.sin(a) * startR, 1)]);
-  }
-
-  return [...left, ...endCap, ...right.reverse(), ...startCap];
-}
-
-function buildRegularPolygonPoints(cx, cy, radius, sides = 6, offsetRad = -Math.PI / 2) {
-  const n = Math.max(3, Math.min(12, Math.round(sides)));
-  const r = Math.max(1, radius);
-  const pts = [];
-  for (let i = 0; i < n; i++) {
-    const a = offsetRad + (Math.PI * 2 * i) / n;
-    pts.push([roundNum(cx + Math.cos(a) * r, 1), roundNum(cy + Math.sin(a) * r, 1)]);
-  }
-  return pts;
-}
-
-function buildStarPoints(cx, cy, outerRadius, points = 5, innerPct = 45, offsetRad = -Math.PI / 2) {
-  const n = Math.max(3, Math.min(20, Math.round(points)));
-  const rOuter = Math.max(1, outerRadius);
-  const rInner = Math.max(0.5, rOuter * (Math.max(10, Math.min(90, innerPct)) / 100));
-  const total = n * 2;
-  const pts = [];
-  for (let i = 0; i < total; i++) {
-    const r = i % 2 === 0 ? rOuter : rInner;
-    const a = offsetRad + (Math.PI * 2 * i) / total;
-    pts.push([roundNum(cx + Math.cos(a) * r, 1), roundNum(cy + Math.sin(a) * r, 1)]);
-  }
-  return pts;
-}
-
-function buildDraftShape(tool, start, curr, points, style, shiftKey = false) {
-  if (tool === 'circle') {
-    const r = Math.hypot(curr.x - start.x, curr.y - start.y);
-    return {
-      id: nextShapeId(),
-      type: 'circle',
-      x: start.x,
-      y: start.y,
-      d: roundNum(r * 2, 0),
-      ...style,
-    };
-  }
-  if (tool === 'ellipse') {
-    let w = Math.abs(curr.x - start.x);
-    let h = Math.abs(curr.y - start.y);
-    if (shiftKey) {
-      const m = Math.max(w, h);
-      w = m;
-      h = m;
-    }
-    const cx = start.x + (curr.x < start.x ? -w / 2 : w / 2);
-    const cy = start.y + (curr.y < start.y ? -h / 2 : h / 2);
-    return {
-      id: nextShapeId(),
-      type: 'ellipse',
-      x: roundNum(cx, 0),
-      y: roundNum(cy, 0),
-      w: roundNum(w, 0),
-      h: roundNum(h, 0),
-      ...style,
-    };
-  }
-  if (tool === 'rect') {
-    let dx = curr.x - start.x;
-    let dy = curr.y - start.y;
-    if (shiftKey) {
-      const m = Math.max(Math.abs(dx), Math.abs(dy));
-      dx = dx < 0 ? -m : m;
-      dy = dy < 0 ? -m : m;
-    }
-    return {
-      id: nextShapeId(),
-      type: 'rect',
-      x: roundNum(Math.min(start.x, start.x + dx), 0),
-      y: roundNum(Math.min(start.y, start.y + dy), 0),
-      w: roundNum(Math.abs(dx), 0),
-      h: roundNum(Math.abs(dy), 0),
-      ...style,
-    };
-  }
-  if (tool === 'polygon') {
-    const dx = curr.x - start.x;
-    const dy = curr.y - start.y;
-    const r = Math.hypot(dx, dy);
-    let angle = r >= 1 ? Math.atan2(dy, dx) : -Math.PI / 2;
-    if (shiftKey && r >= 1) {
-      angle = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
-    }
-    const sides = Math.max(3, Math.min(12, Math.round(Number(state.polygonSides) || 6)));
-    return {
-      id: nextShapeId(),
-      type: 'path',
-      points: buildRegularPolygonPoints(start.x, start.y, Math.max(1, r), sides, angle),
-      closed: true,
-      ...style,
-    };
-  }
-  if (tool === 'star') {
-    const dx = curr.x - start.x;
-    const dy = curr.y - start.y;
-    const r = Math.hypot(dx, dy);
-    let angle = r >= 1 ? Math.atan2(dy, dx) : -Math.PI / 2;
-    if (shiftKey && r >= 1) {
-      angle = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
-    }
-    const pts = Math.max(3, Math.min(20, Math.round(Number(state.starPoints) || 5)));
-    const inner = Math.max(10, Math.min(90, Math.round(Number(state.starInner) || 45)));
-    return {
-      id: nextShapeId(),
-      type: 'path',
-      points: buildStarPoints(start.x, start.y, Math.max(1, r), pts, inner, angle),
-      closed: true,
-      ...style,
-    };
-  }
-  if (tool === 'line') {
-    let x2 = curr.x;
-    let y2 = curr.y;
-    if (shiftKey) {
-      const dx = curr.x - start.x;
-      const dy = curr.y - start.y;
-      const dist = Math.hypot(dx, dy);
-      const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-      x2 = roundNum(start.x + Math.cos(angle) * dist, 0);
-      y2 = roundNum(start.y + Math.sin(angle) * dist, 0);
-    }
-    return {
-      id: nextShapeId(),
-      type: 'line',
-      x1: start.x,
-      y1: start.y,
-      x2,
-      y2,
-      ...style,
-    };
-  }
-  if (tool === 'pencil') {
-    return {
-      id: nextShapeId(),
-      type: 'path',
-      points: points.slice(),
-      closed: false,
-      ...style,
-    };
-  }
-  if (tool === 'brush') {
-    return {
-      id: nextShapeId(),
-      type: 'path',
-      points: buildBrushStrokePolygon(points, state.style.brushSize),
-      closed: true,
-      ...style,
-    };
-  }
-  return null;
-}
-
-function snapPenPoint(last, pt, shiftKey) {
-  if (!shiftKey || !last) return pt;
-  const dx = pt.x - last[0];
-  const dy = pt.y - last[1];
-  const dist = Math.hypot(dx, dy);
-  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-  return {
-    x: roundNum(last[0] + Math.cos(angle) * dist, 0),
-    y: roundNum(last[1] + Math.sin(angle) * dist, 0),
-  };
-}
+// Tool geometry helpers moved to src/tools.js
 
 function undoPenPoint() {
   if (!state.penDraft) return;
@@ -3128,7 +1199,7 @@ function onGuideWindowMove(event) {
   const removeHint = pos <= 0 || pos >= limit ? ' (release to remove)' : '';
   cursorCoordsEl.textContent =
     guide.axis === 'x' ? `guide x: ${pos}${removeHint}` : `guide y: ${pos}${removeHint}`;
-  const inputEl = guidesListEl.querySelector(`input[data-guide-input="${guide.id}"]`);
+  const inputEl = document.querySelector(`#guides-list input[data-guide-input="${guide.id}"]`);
   if (inputEl) inputEl.value = String(pos);
   updateGuideVisualInPlace(guide);
 }
@@ -4180,18 +2251,6 @@ btnOpenSvgViewer.addEventListener('click', async () => {
   });
 });
 
-function downloadFile(filename, content, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 btnExportJs.addEventListener('click', () => {
   closeAllMenus();
   downloadFile('sketch.js', jsEditor.getValue(), 'application/javascript;charset=utf-8');
@@ -4219,427 +2278,7 @@ btnExportPng.addEventListener('click', async () => {
   }
 });
 
-// ── File Open, Import & Drag-and-Drop (.svg / .js) ───────────────
-let toastTimer = null;
-let pendingFileMerge = false;
-let dragDepth = 0;
-
-function showToast(message, variant = 'synced', durationMs = 3600) {
-  if (!appToastEl || !appToastTextEl) return;
-  appToastTextEl.textContent = message;
-  appToastEl.classList.remove('is-custom', 'is-error');
-  if (variant === 'custom') appToastEl.classList.add('is-custom');
-  else if (variant === 'error') appToastEl.classList.add('is-error');
-  appToastEl.hidden = false;
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    appToastEl.hidden = true;
-    toastTimer = null;
-  }, durationMs);
-}
-
-function supportsSavePicker() {
-  return typeof window.showSaveFilePicker === 'function';
-}
-
-function supportsOpenPicker() {
-  return typeof window.showOpenFilePicker === 'function';
-}
-
-function inferFileKind(name) {
-  const lower = String(name || '').toLowerCase();
-  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.p5')) return 'js';
-  return 'svg';
-}
-
-function getFileContentForKind(kind) {
-  if (kind === 'js') {
-    return typeof jsEditor !== 'undefined' ? jsEditor.getValue() : '';
-  }
-  if (state.svgOpen && typeof svgEditor !== 'undefined') {
-    return svgEditor.getValue();
-  }
-  return modelToSVG(state.model);
-}
-
-function emptyFileLink() {
-  return { handle: null, name: null, kind: null, savedContent: null };
-}
-
-function activeFileLink() {
-  return state.fileLinks[state.mode === 'custom' ? 'custom' : 'model'];
-}
-
-function deriveGenFilename(drawName) {
-  if (!drawName) return 'sketch.js';
-  const base = String(drawName).replace(/\.(svg|js|mjs|p5)$/i, '').trim() || 'sketch';
-  return base.endsWith('-gen') ? `${base}.js` : `${base}-gen.js`;
-}
-
-function isFileDirty() {
-  const fl = activeFileLink();
-  if (!fl || !fl.handle || fl.savedContent === null) return false;
-  return getFileContentForKind(fl.kind) !== fl.savedContent;
-}
-
-function syncSaveUI() {
-  if (!btnSave || !saveDirtyDotEl) return;
-  const fl = activeFileLink();
-  const drawLink = state.fileLinks.model;
-  const dirty = isFileDirty();
-  saveDirtyDotEl.hidden = !dirty;
-  btnSave.classList.toggle('is-dirty', dirty);
-  if (fl && fl.handle && fl.name) {
-    if (dirty) {
-      btnSave.title = `Save changes to ${fl.name} (Ctrl/Cmd+S)`;
-    } else {
-      btnSave.title = `Saved to ${fl.name} (Ctrl/Cmd+S)`;
-    }
-  } else if (state.mode === 'custom' && drawLink?.name) {
-    btnSave.title = `Save generative sketch as ${deriveGenFilename(drawLink.name)} (${drawLink.name} stays safe in Draw mode)`;
-  } else {
-    btnSave.title = supportsSavePicker()
-      ? 'Save to PC and update on future saves (Ctrl/Cmd+S)'
-      : 'Download file (Ctrl/Cmd+S)';
-  }
-}
-
-async function ensureWritePermission(handle) {
-  if (!handle || typeof handle.queryPermission !== 'function') return true;
-  const opts = { mode: 'readwrite' };
-  if ((await handle.queryPermission(opts)) === 'granted') return true;
-  if (typeof handle.requestPermission === 'function') {
-    return (await handle.requestPermission(opts)) === 'granted';
-  }
-  return false;
-}
-
-async function writeHandleContent(handle, content) {
-  const writable = await handle.createWritable();
-  await writable.write(content);
-  await writable.close();
-}
-
-function clearFileLink(modeKey = state.mode === 'custom' ? 'custom' : 'model') {
-  state.fileLinks[modeKey] = emptyFileLink();
-}
-
-async function saveToPc({ saveAs = false } = {}) {
-  const modeKey = state.mode === 'custom' ? 'custom' : 'model';
-  const fl = state.fileLinks[modeKey];
-  const drawLink = state.fileLinks.model;
-  const canOverwrite = !saveAs && Boolean(fl.handle);
-
-  if (canOverwrite) {
-    try {
-      const allowed = await ensureWritePermission(fl.handle);
-      if (!allowed) {
-        showToast(`Permission denied to update ${fl.name}. Use Save as... to pick a file.`, 'error', 5000);
-        return;
-      }
-      const content = getFileContentForKind(fl.kind);
-      await writeHandleContent(fl.handle, content);
-      fl.savedContent = content;
-      updateMeta();
-      showToast(`Saved ${fl.name}`);
-      return;
-    } catch (err) {
-      if (err?.name === 'AbortError') return;
-      showToast(`Could not update ${fl.name}. Use Save as... to choose a new location.`, 'error', 5000);
-      return;
-    }
-  }
-
-  const defaultKind = modeKey === 'custom' ? 'js' : 'svg';
-  const suggestedName = fl.name
-    ? fl.name
-    : modeKey === 'custom' && drawLink?.name
-    ? deriveGenFilename(drawLink.name)
-    : defaultKind === 'js'
-    ? 'sketch.js'
-    : 'sketch.svg';
-
-  if (modeKey === 'custom' && !fl.handle && drawLink?.name) {
-    showToast(
-      `${drawLink.name} stays safe in Draw mode. Saving generative code as ${suggestedName}.`,
-      'custom',
-      4800
-    );
-  }
-
-  if (supportsSavePicker()) {
-    const svgType = {
-      description: 'SVG Vector Image',
-      accept: { 'image/svg+xml': ['.svg'] },
-    };
-    const jsType = {
-      description: 'p5.js Sketch',
-      accept: { 'text/javascript': ['.js'] },
-    };
-    const types = defaultKind === 'js' ? [jsType] : [svgType, jsType];
-
-    try {
-      const handle = await window.showSaveFilePicker({ suggestedName, types });
-      const kind = modeKey === 'custom' ? 'js' : inferFileKind(handle.name);
-      const content = getFileContentForKind(kind);
-      await writeHandleContent(handle, content);
-      state.fileLinks[modeKey] = {
-        handle,
-        name: handle.name,
-        kind,
-        savedContent: content,
-      };
-      updateMeta();
-      const extra =
-        modeKey === 'custom' && drawLink?.name
-          ? ` ${drawLink.name} stays linked in Draw mode.`
-          : ' Future saves update this file.';
-      showToast(`Saved ${handle.name}.${extra}`);
-      return;
-    } catch (err) {
-      if (err?.name === 'AbortError') return;
-      showToast(`Could not save file: ${err?.message || 'Save failed.'}`, 'error', 5000);
-      return;
-    }
-  }
-
-  const mime =
-    defaultKind === 'js' ? 'application/javascript;charset=utf-8' : 'image/svg+xml;charset=utf-8';
-  downloadFile(suggestedName, getFileContentForKind(defaultKind), mime);
-  const msg =
-    modeKey === 'custom' && drawLink?.name
-      ? `Downloaded ${suggestedName} (${drawLink.name} stays safe in Draw mode).`
-      : `Downloaded ${suggestedName} (direct overwrite requires Chrome, Edge, or Brave).`;
-  showToast(msg, modeKey === 'custom' && drawLink?.name ? 'custom' : 'synced', 4500);
-}
-
-async function openFilePicker({ merge = false } = {}) {
-  closeAllMenus();
-  if (!merge && supportsOpenPicker()) {
-    try {
-      const [handle] = await window.showOpenFilePicker({
-        multiple: false,
-        types: [
-          {
-            description: 'SVG or p5.js files',
-            accept: {
-              'image/svg+xml': ['.svg'],
-              'text/javascript': ['.js', '.mjs', '.p5'],
-            },
-          },
-        ],
-      });
-      if (!handle) return;
-      const file = await handle.getFile();
-      await handleUploadedFile(file, { merge: false, fileHandle: handle });
-      return;
-    } catch (err) {
-      if (err?.name === 'AbortError') return;
-    }
-  }
-  pendingFileMerge = Boolean(merge);
-  fileOpenInput.value = '';
-  fileOpenInput.click();
-}
-
-function openGenerativeCode(code, label) {
-  state.generativeCode = code;
-  state.mode = 'custom';
-  state.customCanvasSize = null;
-  state.overlayShapes = [];
-  clearSelection();
-  state.penDraft = null;
-  jsEditor.setValue(code, { silent: true });
-  setBadge(svgBadgeEl, 'Paused', 'custom');
-  updateFrameDimensions();
-  syncStyleControlsFromSelection();
-  updateMeta();
-  setSyncStatus();
-  persistState();
-  runSketch(code);
-  showToast(`Generative JS detected (${label}). Opened in Generative mode.`, 'custom', 5000);
-}
-
-function applyImportedModel(imported, filename, sourceKind, merge) {
-  const incomingShapes = imported.shapes || [];
-  if (merge) {
-    if (incomingShapes.length === 0) {
-      showToast(`No shapes found in ${filename}.`, 'error');
-      return;
-    }
-    ensureUniqueShapeIds(state.model.shapes, incomingShapes);
-    pushHistory();
-    state.model.shapes.push(...incomingShapes);
-    state.vertexEditMode = false;
-    state.penDraft = null;
-    setSelection(incomingShapes.map((s) => s.id));
-    applyModelChange({ run: true });
-    showToast(`Added ${incomingShapes.length} ${incomingShapes.length === 1 ? 'shape' : 'shapes'} from ${filename}.`);
-    return;
-  }
-
-  ensureUniqueShapeIds(incomingShapes);
-  pushHistory();
-  state.model = imported;
-  state.vertexEditMode = false;
-  state.penDraft = null;
-  clearSelection();
-  applyModelChange({ run: true });
-  const converted = sourceKind === 'svg' ? 'sketch.js' : 'sketch.svg';
-  showToast(`Opened ${filename} and synced ${converted}.`);
-}
-
-async function handleUploadedFile(file, { merge = false, fileHandle = null } = {}) {
-  if (!file) return;
-  const name = file.name || 'file';
-  const lower = name.toLowerCase();
-  const isSvgExt = lower.endsWith('.svg') || file.type === 'image/svg+xml';
-  const isJsExt =
-    lower.endsWith('.js') ||
-    lower.endsWith('.mjs') ||
-    lower.endsWith('.p5') ||
-    file.type.includes('javascript');
-
-  let text = '';
-  try {
-    text = await file.text();
-  } catch (_) {
-    showToast(`Could not read ${name}.`, 'error');
-    return;
-  }
-
-  const trimmed = text.trimStart();
-  const looksSvg = isSvgExt || (!isJsExt && (trimmed.startsWith('<svg') || trimmed.startsWith('<?xml')));
-  const looksJs = isJsExt || (!looksSvg && /(^|\s)(function\s+(setup|draw)|createCanvas|const\s|let\s)/.test(text));
-
-  if (!looksSvg && !looksJs) {
-    showToast(`Unsupported file type (${name}). Upload an .svg or .js file.`, 'error', 4200);
-    return;
-  }
-
-  if (looksSvg) {
-    const parsed = svgToModel(text, {
-      width: state.model.width,
-      height: state.model.height,
-    });
-    if (!parsed.ok) {
-      showToast(`Could not open ${name}: ${parsed.error || 'Invalid SVG.'}`, 'error', 5000);
-      return;
-    }
-    applyImportedModel(parsed.model, name, 'svg', merge);
-    if (!merge) {
-      if (fileHandle) {
-        state.fileLinks.model = {
-          handle: fileHandle,
-          name,
-          kind: 'svg',
-          savedContent: getFileContentForKind('svg'),
-        };
-      } else {
-        clearFileLink('model');
-      }
-      updateMeta();
-    }
-    return;
-  }
-
-  // .js file: auto-detect declarative Draw5 shapes vs generative p5.js code
-  const parsed = tryParseP5ToModel(text, {
-    width: state.model.width,
-    height: state.model.height,
-  });
-  if (parsed.ok) {
-    applyImportedModel(parsed.model, name, 'js', merge);
-    if (!merge) {
-      if (fileHandle) {
-        state.fileLinks.model = {
-          handle: fileHandle,
-          name,
-          kind: 'js',
-          savedContent: getFileContentForKind('js'),
-        };
-      } else {
-        clearFileLink('model');
-      }
-      updateMeta();
-    }
-    return;
-  }
-
-  if (merge) {
-    showToast(`Generative JS detected (${name}). Use Open file to run it in Generative mode.`, 'custom', 5000);
-    return;
-  }
-  openGenerativeCode(text, name);
-  if (fileHandle) {
-    state.fileLinks.custom = {
-      handle: fileHandle,
-      name,
-      kind: 'js',
-      savedContent: text,
-    };
-  } else {
-    clearFileLink('custom');
-  }
-  updateMeta();
-}
-
-btnSave.addEventListener('click', () => saveToPc({ saveAs: false }));
-btnSaveAs.addEventListener('click', () => {
-  closeAllMenus();
-  saveToPc({ saveAs: true });
-});
-
-btnOpenReplace.addEventListener('click', () => openFilePicker({ merge: false }));
-btnOpenMerge.addEventListener('click', () => openFilePicker({ merge: true }));
-
-fileOpenInput.addEventListener('change', () => {
-  const file = fileOpenInput.files?.[0];
-  const merge = pendingFileMerge;
-  pendingFileMerge = false;
-  if (file) handleUploadedFile(file, { merge });
-});
-
-function eventHasFiles(event) {
-  const types = event.dataTransfer?.types;
-  return Boolean(types && Array.from(types).includes('Files'));
-}
-
-window.addEventListener('dragenter', (event) => {
-  if (!eventHasFiles(event)) return;
-  event.preventDefault();
-  dragDepth += 1;
-  dropOverlayEl.hidden = false;
-});
-
-window.addEventListener('dragover', (event) => {
-  if (!eventHasFiles(event)) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = 'copy';
-});
-
-window.addEventListener('dragleave', (event) => {
-  if (!eventHasFiles(event)) return;
-  dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0) dropOverlayEl.hidden = true;
-});
-
-window.addEventListener('drop', async (event) => {
-  if (!eventHasFiles(event)) return;
-  event.preventDefault();
-  dragDepth = 0;
-  dropOverlayEl.hidden = true;
-  const item = event.dataTransfer?.items?.[0];
-  const file = event.dataTransfer?.files?.[0];
-  let fileHandle = null;
-  if (item && typeof item.getAsFileSystemHandle === 'function') {
-    try {
-      const h = await item.getAsFileSystemHandle();
-      if (h && h.kind === 'file') fileHandle = h;
-    } catch (_) {}
-  }
-  if (file) handleUploadedFile(file, { merge: false, fileHandle });
-});
+// File Open/Save/Drop moved to src/file-io.js
 
 btnClearConsole.addEventListener('click', clearConsole);
 
@@ -4709,366 +2348,7 @@ shortcutsModalEl.addEventListener('click', (event) => {
   if (event.target === shortcutsModalEl) closeShortcutsModal();
 });
 
-// ── Color Range Palette Generator ────────────────────────────────
-const PALETTE_KEY = 'draw5:palette';
-
-function clampByte(n, fallback = 0) {
-  const num = Math.round(Number(n));
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(0, Math.min(255, num));
-}
-
-function loadPaletteSettings() {
-  const defaults = {
-    mode: 'shared', // 'shared' | 'rgb'
-    count: 8,
-    min: 155,
-    max: 255,
-    rMin: 155,
-    rMax: 255,
-    gMin: 155,
-    gMax: 255,
-    bMin: 155,
-    bMax: 255,
-  };
-  try {
-    const raw = localStorage.getItem(PALETTE_KEY);
-    if (!raw) return defaults;
-    const p = JSON.parse(raw);
-    return {
-      mode: p?.mode === 'rgb' ? 'rgb' : 'shared',
-      count: Math.max(1, Math.min(32, Math.round(Number(p?.count) || 8))),
-      min: clampByte(p?.min, 155),
-      max: clampByte(p?.max, 255),
-      rMin: clampByte(p?.rMin, 155),
-      rMax: clampByte(p?.rMax, 255),
-      gMin: clampByte(p?.gMin, 155),
-      gMax: clampByte(p?.gMax, 255),
-      bMin: clampByte(p?.bMin, 155),
-      bMax: clampByte(p?.bMax, 255),
-    };
-  } catch (_) {
-    return defaults;
-  }
-}
-
-const paletteState = {
-  ...loadPaletteSettings(),
-  swatches: [],
-};
-
-function persistPaletteSettings() {
-  try {
-    localStorage.setItem(
-      PALETTE_KEY,
-      JSON.stringify({
-        mode: paletteState.mode,
-        count: paletteState.count,
-        min: paletteState.min,
-        max: paletteState.max,
-        rMin: paletteState.rMin,
-        rMax: paletteState.rMax,
-        gMin: paletteState.gMin,
-        gMax: paletteState.gMax,
-        bMin: paletteState.bMin,
-        bMax: paletteState.bMax,
-      })
-    );
-  } catch (_) {}
-}
-
-function getEffectivePaletteRanges() {
-  if (paletteState.mode === 'rgb') {
-    return {
-      r: [Math.min(paletteState.rMin, paletteState.rMax), Math.max(paletteState.rMin, paletteState.rMax)],
-      g: [Math.min(paletteState.gMin, paletteState.gMax), Math.max(paletteState.gMin, paletteState.gMax)],
-      b: [Math.min(paletteState.bMin, paletteState.bMax), Math.max(paletteState.bMin, paletteState.bMax)],
-    };
-  }
-  const lo = Math.min(paletteState.min, paletteState.max);
-  const hi = Math.max(paletteState.min, paletteState.max);
-  return { r: [lo, hi], g: [lo, hi], b: [lo, hi] };
-}
-
-function randomIntInclusive(lo, hi) {
-  return lo + Math.floor(Math.random() * (hi - lo + 1));
-}
-
-function getPaletteExpression() {
-  const ranges = getEffectivePaletteRanges();
-  return `color(random(${ranges.r[0]}, ${ranges.r[1]}), random(${ranges.g[0]}, ${ranges.g[1]}), random(${ranges.b[0]}, ${ranges.b[1]}));`;
-}
-
-function getPaletteP5Snippet() {
-  const ranges = getEffectivePaletteRanges();
-  const hexes = paletteState.swatches.map((rgb) => `"${rgbToHex(rgb)}"`).join(', ');
-  if (paletteState.mode === 'shared') {
-    return [
-      `const MIN_COLOR = ${ranges.r[0]};`,
-      `const MAX_COLOR = ${ranges.r[1]};`,
-      `const palette = [${hexes}];`,
-      ``,
-      `function pickColor() {`,
-      `  return color(`,
-      `    random(MIN_COLOR, MAX_COLOR),`,
-      `    random(MIN_COLOR, MAX_COLOR),`,
-      `    random(MIN_COLOR, MAX_COLOR)`,
-      `  );`,
-      `}`,
-    ].join('\n');
-  }
-  return [
-    `const R_MIN = ${ranges.r[0]}, R_MAX = ${ranges.r[1]};`,
-    `const G_MIN = ${ranges.g[0]}, G_MAX = ${ranges.g[1]};`,
-    `const B_MIN = ${ranges.b[0]}, B_MAX = ${ranges.b[1]};`,
-    `const palette = [${hexes}];`,
-    ``,
-    `function pickColor() {`,
-    `  return color(`,
-    `    random(R_MIN, R_MAX),`,
-    `    random(G_MIN, G_MAX),`,
-    `    random(B_MIN, B_MAX)`,
-    `  );`,
-    `}`,
-  ].join('\n');
-}
-
-function syncPaletteInputs() {
-  const isShared = paletteState.mode === 'shared';
-  palModeSharedBtn.classList.toggle('active', isShared);
-  palModeSharedBtn.setAttribute('aria-pressed', String(isShared));
-  palModeRgbBtn.classList.toggle('active', !isShared);
-  palModeRgbBtn.setAttribute('aria-pressed', String(!isShared));
-  palSharedInputsEl.hidden = !isShared;
-  palRgbInputsEl.hidden = isShared;
-  palCountInput.value = String(paletteState.count);
-  palMinInput.value = String(paletteState.min);
-  palMaxInput.value = String(paletteState.max);
-  palRMinInput.value = String(paletteState.rMin);
-  palRMaxInput.value = String(paletteState.rMax);
-  palGMinInput.value = String(paletteState.gMin);
-  palGMaxInput.value = String(paletteState.gMax);
-  palBMinInput.value = String(paletteState.bMin);
-  palBMaxInput.value = String(paletteState.bMax);
-  palExprEl.textContent = getPaletteExpression();
-  palCopyHexBtn.textContent = paletteState.count === 1 ? 'Copy hex' : 'Copy hexes';
-}
-
-function renderPaletteSwatches() {
-  palSwatchesEl.innerHTML = '';
-  const canFill = state.mode === 'model';
-  for (const rgb of paletteState.swatches) {
-    const hex = rgbToHex(rgb);
-    const card = document.createElement('div');
-    card.className = 'palette-swatch-card';
-    card.setAttribute('role', 'listitem');
-
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'palette-swatch-chip';
-    chip.style.background = hex;
-    chip.title = `Copy ${hex}`;
-    chip.setAttribute('aria-label', `Copy color ${hex}`);
-
-    const meta = document.createElement('div');
-    meta.className = 'palette-swatch-meta';
-
-    const top = document.createElement('div');
-    top.className = 'palette-swatch-top';
-
-    const hexBtn = document.createElement('button');
-    hexBtn.type = 'button';
-    hexBtn.className = 'palette-hex-btn';
-    hexBtn.textContent = hex;
-    hexBtn.title = `Copy ${hex}`;
-
-    const copyOne = async () => {
-      const ok = await copyText(hex);
-      showToast(ok ? `Copied ${hex}` : `Could not copy ${hex}`, ok ? 'synced' : 'error', 2400);
-    };
-    chip.addEventListener('click', copyOne);
-    hexBtn.addEventListener('click', copyOne);
-
-    top.appendChild(hexBtn);
-
-    const sub = document.createElement('span');
-    sub.className = 'palette-rgb-sub';
-    sub.textContent = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
-
-    meta.append(top, sub);
-    if (canFill) {
-      const actions = document.createElement('div');
-      actions.className = 'palette-swatch-actions';
-
-      const fillBtn = document.createElement('button');
-      fillBtn.type = 'button';
-      fillBtn.className = 'palette-fill-btn';
-      fillBtn.textContent = 'Fill';
-      fillBtn.title = `Set active Fill color to ${hex}`;
-      fillBtn.addEventListener('click', () => {
-        state.style.fillEnabled = true;
-        state.style.fillHex = hex;
-        fillEnabledEl.checked = true;
-        fillColorEl.value = hex;
-        fillColorEl.disabled = false;
-        fillHexEl.value = hex;
-        fillHexEl.disabled = false;
-        mutateSelectedStyle((s) => {
-          if (s.type !== 'line') {
-            const alpha = s.fill ? getColorAlphaPercent(s.fill) : 100;
-            s.fill = withColorAlphaPercent(hexToRgb(hex), alpha);
-          }
-        });
-        showToast(`Fill set to ${hex}`, 'synced', 2200);
-      });
-
-      const strokeBtn = document.createElement('button');
-      strokeBtn.type = 'button';
-      strokeBtn.className = 'palette-fill-btn';
-      strokeBtn.textContent = 'Stroke';
-      strokeBtn.title = `Set active Stroke color to ${hex}`;
-      strokeBtn.addEventListener('click', () => {
-        state.style.strokeEnabled = true;
-        state.style.strokeHex = hex;
-        strokeEnabledEl.checked = true;
-        strokeColorEl.value = hex;
-        strokeColorEl.disabled = false;
-        strokeHexEl.value = hex;
-        strokeHexEl.disabled = false;
-        mutateSelectedStyle((s) => {
-          const alpha = s.stroke ? getColorAlphaPercent(s.stroke) : 100;
-          s.stroke = withColorAlphaPercent(hexToRgb(hex), alpha);
-        });
-        showToast(`Stroke set to ${hex}`, 'synced', 2200);
-      });
-
-      actions.append(fillBtn, strokeBtn);
-      meta.appendChild(actions);
-    }
-    card.append(chip, meta);
-    palSwatchesEl.appendChild(card);
-  }
-}
-
-function rollPalette() {
-  const ranges = getEffectivePaletteRanges();
-  const next = [];
-  for (let i = 0; i < paletteState.count; i++) {
-    next.push([
-      randomIntInclusive(ranges.r[0], ranges.r[1]),
-      randomIntInclusive(ranges.g[0], ranges.g[1]),
-      randomIntInclusive(ranges.b[0], ranges.b[1]),
-    ]);
-  }
-  paletteState.swatches = next;
-  palExprEl.textContent = getPaletteExpression();
-  renderPaletteSwatches();
-}
-
-function openPaletteModal() {
-  closeAllMenus();
-  syncPaletteInputs();
-  if (paletteState.swatches.length !== paletteState.count) {
-    rollPalette();
-  } else {
-    renderPaletteSwatches();
-  }
-  paletteModalEl.hidden = false;
-  palRollBtn.focus();
-}
-
-function closePaletteModal() {
-  paletteModalEl.hidden = true;
-}
-
-if (btnPalette) {
-  btnPalette.addEventListener('click', openPaletteModal);
-  paletteModalCloseBtn.addEventListener('click', closePaletteModal);
-  paletteModalDoneBtn.addEventListener('click', closePaletteModal);
-  paletteModalEl.addEventListener('click', (event) => {
-    if (event.target === paletteModalEl) closePaletteModal();
-  });
-
-  palModeSharedBtn.addEventListener('click', () => {
-    if (paletteState.mode === 'shared') return;
-    paletteState.mode = 'shared';
-    persistPaletteSettings();
-    syncPaletteInputs();
-    rollPalette();
-  });
-
-  palModeRgbBtn.addEventListener('click', () => {
-    if (paletteState.mode === 'rgb') return;
-    paletteState.rMin = paletteState.min;
-    paletteState.rMax = paletteState.max;
-    paletteState.gMin = paletteState.min;
-    paletteState.gMax = paletteState.max;
-    paletteState.bMin = paletteState.min;
-    paletteState.bMax = paletteState.max;
-    paletteState.mode = 'rgb';
-    persistPaletteSettings();
-    syncPaletteInputs();
-    rollPalette();
-  });
-
-  const bindRangeInput = (el, key) => {
-    const apply = (commit) => {
-      const val = clampByte(el.value, paletteState[key]);
-      paletteState[key] = val;
-      if (commit) el.value = String(val);
-      persistPaletteSettings();
-      palExprEl.textContent = getPaletteExpression();
-      rollPalette();
-    };
-    el.addEventListener('input', () => apply(false));
-    el.addEventListener('change', () => apply(true));
-  };
-
-  bindRangeInput(palMinInput, 'min');
-  bindRangeInput(palMaxInput, 'max');
-  bindRangeInput(palRMinInput, 'rMin');
-  bindRangeInput(palRMaxInput, 'rMax');
-  bindRangeInput(palGMinInput, 'gMin');
-  bindRangeInput(palGMaxInput, 'gMax');
-  bindRangeInput(palBMinInput, 'bMin');
-  bindRangeInput(palBMaxInput, 'bMax');
-
-  const applyCount = (commit) => {
-    const raw = Math.round(Number(palCountInput.value));
-    if (!Number.isFinite(raw)) return;
-    paletteState.count = Math.max(1, Math.min(32, raw));
-    if (commit) palCountInput.value = String(paletteState.count);
-    palCopyHexBtn.textContent = paletteState.count === 1 ? 'Copy hex' : 'Copy hexes';
-    persistPaletteSettings();
-    rollPalette();
-  };
-  palCountInput.addEventListener('input', () => applyCount(false));
-  palCountInput.addEventListener('change', () => applyCount(true));
-
-  for (const presetBtn of palPresetBtns) {
-    presetBtn.addEventListener('click', () => {
-      paletteState.mode = 'shared';
-      paletteState.min = clampByte(presetBtn.dataset.min, 155);
-      paletteState.max = clampByte(presetBtn.dataset.max, 255);
-      persistPaletteSettings();
-      syncPaletteInputs();
-      rollPalette();
-    });
-  }
-
-  palRollBtn.addEventListener('click', rollPalette);
-  palCopyExprBtn.addEventListener('click', () => copyWithFeedback(palCopyExprBtn, getPaletteExpression()));
-  palCopyHexBtn.addEventListener('click', async () => {
-    const text = paletteState.swatches.map((rgb) => rgbToHex(rgb)).join(', ');
-    const ok = await copyText(text);
-    const label = paletteState.swatches.length === 1 ? `Copied ${text}` : `Copied ${paletteState.swatches.length} hex codes`;
-    showToast(ok ? label : 'Clipboard access blocked', ok ? 'synced' : 'error', 2600);
-  });
-  palCopyP5Btn.addEventListener('click', async () => {
-    const ok = await copyText(getPaletteP5Snippet());
-    showToast(ok ? 'Copied p5.js palette snippet' : 'Clipboard access blocked', ok ? 'synced' : 'error', 2600);
-  });
-}
+// Random Color Generator moved to src/palette.js
 
 strokeWeightEl.addEventListener('input', () => {
   const weight = Number(strokeWeightEl.value) || 1;
@@ -5118,46 +2398,7 @@ if (starInnerInput) {
   starInnerInput.addEventListener('change', syncStarInner);
 }
 
-function parseStrictHex(raw) {
-  if (typeof raw !== 'string') return null;
-  const cleaned = raw.trim().replace(/^#/, '');
-  if (!/^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(cleaned)) return null;
-  return hexToRgb(cleaned);
-}
-
-function bindHexInput(hexEl, colorEl, onApplyRgb) {
-  let pushedUndo = false;
-  hexEl.addEventListener('focus', () => {
-    pushedUndo = false;
-    hexEl.select();
-  });
-  hexEl.addEventListener('input', () => {
-    const rgb = parseStrictHex(hexEl.value);
-    if (!rgb) return;
-    colorEl.value = rgbToHex(rgb);
-    onApplyRgb(rgb, !pushedUndo);
-    pushedUndo = true;
-  });
-  hexEl.addEventListener('change', () => {
-    const rgb = parseStrictHex(hexEl.value);
-    if (!rgb) {
-      hexEl.value = colorEl.value;
-      return;
-    }
-    const norm = rgbToHex(rgb);
-    colorEl.value = norm;
-    hexEl.value = norm;
-    if (!pushedUndo) {
-      onApplyRgb(rgb, true);
-      pushedUndo = true;
-    }
-  });
-  hexEl.addEventListener('blur', () => {
-    if (!parseStrictHex(hexEl.value)) {
-      hexEl.value = colorEl.value;
-    }
-  });
-}
+// parseStrictHex & bindHexInput moved to src/inspector.js
 
 bgColorEl.addEventListener('input', () => {
   if (state.mode !== 'model') return;
@@ -5445,90 +2686,12 @@ for (const btn of distributeButtons) {
   btn.addEventListener('click', () => {
     const selected = getSelectedShapes();
     const kind = btn.dataset.distribute;
-    const isHoriz = kind === 'centerX' || kind === 'spaceX';
     const isSpace = kind === 'spaceX' || kind === 'spaceY';
     const explicitGap = isSpace ? getDistributeGapValue() : null;
-    const minCount = explicitGap !== null ? 2 : 3;
-    if (selected.length < minCount) return;
-
-    const items = selected.map((shape) => ({ shape, b: getShapeBounds(shape) }));
-    const updates = new Map();
-
-    if (!isSpace) {
-      items.sort((a, b) =>
-        isHoriz ? a.b.x + a.b.w / 2 - (b.b.x + b.b.w / 2) : a.b.y + a.b.h / 2 - (b.b.y + b.b.h / 2)
-      );
-      const firstC = isHoriz ? items[0].b.x + items[0].b.w / 2 : items[0].b.y + items[0].b.h / 2;
-      const last = items[items.length - 1];
-      const lastC = isHoriz ? last.b.x + last.b.w / 2 : last.b.y + last.b.h / 2;
-      const step = (lastC - firstC) / (items.length - 1);
-      for (let i = 1; i < items.length - 1; i++) {
-        const targetC = firstC + step * i;
-        const currC = isHoriz ? items[i].b.x + items[i].b.w / 2 : items[i].b.y + items[i].b.h / 2;
-        const delta = targetC - currC;
-        if (Math.abs(delta) > 0.05) {
-          updates.set(
-            items[i].shape.id,
-            isHoriz ? translateShape(items[i].shape, delta, 0) : translateShape(items[i].shape, 0, delta)
-          );
-        }
-      }
-    } else if (explicitGap !== null) {
-      items.sort((a, b) => (isHoriz ? a.b.x - b.b.x : a.b.y - b.b.y));
-      const keyShape = state.alignTo === 'key' && selected.length >= 2 ? resolveKeyObject(selected) : null;
-      const keyIdx = keyShape ? items.findIndex((it) => it.shape.id === keyShape.id) : 0;
-      const anchorIdx = keyIdx >= 0 ? keyIdx : 0;
-      const anchorB = items[anchorIdx].b;
-      let cursor = isHoriz ? anchorB.x + anchorB.w + explicitGap : anchorB.y + anchorB.h + explicitGap;
-      for (let i = anchorIdx + 1; i < items.length; i++) {
-        const start = isHoriz ? items[i].b.x : items[i].b.y;
-        const size = isHoriz ? items[i].b.w : items[i].b.h;
-        const delta = cursor - start;
-        if (Math.abs(delta) > 0.05) {
-          updates.set(
-            items[i].shape.id,
-            isHoriz ? translateShape(items[i].shape, delta, 0) : translateShape(items[i].shape, 0, delta)
-          );
-        }
-        cursor += size + explicitGap;
-      }
-      let revCursor = (isHoriz ? anchorB.x : anchorB.y) - explicitGap;
-      for (let i = anchorIdx - 1; i >= 0; i--) {
-        const start = isHoriz ? items[i].b.x : items[i].b.y;
-        const size = isHoriz ? items[i].b.w : items[i].b.h;
-        const targetStart = revCursor - size;
-        const delta = targetStart - start;
-        if (Math.abs(delta) > 0.05) {
-          updates.set(
-            items[i].shape.id,
-            isHoriz ? translateShape(items[i].shape, delta, 0) : translateShape(items[i].shape, 0, delta)
-          );
-        }
-        revCursor = targetStart - explicitGap;
-      }
-    } else {
-      items.sort((a, b) => (isHoriz ? a.b.x - b.b.x : a.b.y - b.b.y));
-      const firstStart = isHoriz ? items[0].b.x : items[0].b.y;
-      const firstSize = isHoriz ? items[0].b.w : items[0].b.h;
-      const last = items[items.length - 1];
-      const lastEnd = isHoriz ? last.b.x + last.b.w : last.b.y + last.b.h;
-      const totalSize = items.reduce((sum, it) => sum + (isHoriz ? it.b.w : it.b.h), 0);
-      const gap = (lastEnd - firstStart - totalSize) / (items.length - 1);
-      let cursor = firstStart + firstSize + gap;
-      for (let i = 1; i < items.length - 1; i++) {
-        const start = isHoriz ? items[i].b.x : items[i].b.y;
-        const size = isHoriz ? items[i].b.w : items[i].b.h;
-        const delta = cursor - start;
-        if (Math.abs(delta) > 0.05) {
-          updates.set(
-            items[i].shape.id,
-            isHoriz ? translateShape(items[i].shape, delta, 0) : translateShape(items[i].shape, 0, delta)
-          );
-        }
-        cursor += size + gap;
-      }
-    }
-
+    const updates = computeDistributeUpdates(selected, kind, explicitGap, {
+      alignTo: state.alignTo,
+      keyObjectId: state.keyObjectId,
+    });
     if (updates.size === 0) return;
     pushHistory();
     const shapes = getActiveShapes();
@@ -5665,8 +2828,8 @@ window.addEventListener('keydown', (event) => {
 
   if (event.key === 'Escape') {
     closeAllMenus();
-    if (!paletteModalEl.hidden) {
-      closePaletteModal();
+    if (paletteCtrl?.isOpen()) {
+      paletteCtrl.close();
       return;
     }
     if (!shortcutsModalEl.hidden) {
@@ -5949,6 +3112,92 @@ window.addEventListener('resize', () => {
     workspaceEl.style.gridTemplateRows = '';
   }
   fitSketchFrame();
+});
+
+// ── Feature Module Wiring ────────────────────────────────────────
+overlayCtrl = createOverlayRenderer({
+  overlayEl,
+  state,
+  getDisplaySize,
+  getActiveShapes,
+  getSelectedShapes,
+});
+
+inspectorCtrl = createInspectorController({
+  state,
+  getActiveShapes,
+  getSelectedShapes,
+  isSelected,
+  setSelection,
+  toggleSelection,
+  setTool,
+  pushHistory,
+  applyActiveChange,
+  reorderShape,
+  deleteSelected,
+  persistState,
+  fitSketchFrame,
+  syncStyleControlsFromSelection,
+  updateMeta,
+  renderOverlay,
+});
+
+fileIOCtrl = createFileIOController({
+  state,
+  getJsValue: () => jsEditor.getValue(),
+  getSvgValue: () => svgEditor.getValue(),
+  setJsValue: (code) => jsEditor.setValue(code, { silent: true }),
+  showToast,
+  closeAllMenus,
+  pushHistory,
+  clearSelection,
+  setSelection,
+  applyModelChange,
+  updateFrameDimensions,
+  syncStyleControlsFromSelection,
+  updateMeta,
+  setSyncStatus,
+  persistState,
+  runSketch,
+  setSvgPausedBadge: () => setBadge(svgBadgeEl, 'Paused', 'custom'),
+});
+
+paletteCtrl = createPaletteController({
+  state,
+  copyText,
+  copyWithFeedback,
+  showToast,
+  applyFillHex(hex) {
+    state.style.fillEnabled = true;
+    state.style.fillHex = hex;
+    fillEnabledEl.checked = true;
+    fillColorEl.value = hex;
+    fillColorEl.disabled = false;
+    fillHexEl.value = hex;
+    fillHexEl.disabled = false;
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line') {
+        const alpha = s.fill ? getColorAlphaPercent(s.fill) : 100;
+        s.fill = withColorAlphaPercent(hexToRgb(hex), alpha);
+      }
+    });
+    showToast(`Fill set to ${hex}`, 'synced', 2200);
+  },
+  applyStrokeHex(hex) {
+    state.style.strokeEnabled = true;
+    state.style.strokeHex = hex;
+    strokeEnabledEl.checked = true;
+    strokeColorEl.value = hex;
+    strokeColorEl.disabled = false;
+    strokeHexEl.value = hex;
+    strokeHexEl.disabled = false;
+    mutateSelectedStyle((s) => {
+      const alpha = s.stroke ? getColorAlphaPercent(s.stroke) : 100;
+      s.stroke = withColorAlphaPercent(hexToRgb(hex), alpha);
+    });
+    showToast(`Stroke set to ${hex}`, 'synced', 2200);
+  },
+  closeAllMenus,
 });
 
 // ── Boot ─────────────────────────────────────────────────────────
