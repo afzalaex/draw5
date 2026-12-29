@@ -291,6 +291,7 @@ const svgEditorHost = document.getElementById('svg-editor');
 const btnCopyJs = document.getElementById('btn-copy-js');
 const btnOpenP5 = document.getElementById('btn-open-p5');
 const btnCopySvg = document.getElementById('btn-copy-svg');
+const btnOpenSvgViewer = document.getElementById('btn-open-svg-viewer');
 const p5ModalEl = document.getElementById('p5-modal');
 const p5ModalTitleEl = document.getElementById('p5-modal-title');
 const p5ModalBodyEl = document.getElementById('p5-modal-body');
@@ -4085,29 +4086,46 @@ genModalConfirmBtn.addEventListener('click', () => {
   runSketch(code);
 });
 
+function getCurrentSvgMarkup() {
+  return state.mode === 'custom'
+    ? modelToSVG(getOverlaySvgModel())
+    : state.svgOpen
+    ? svgEditor.getValue()
+    : modelToSVG(state.model);
+}
+
+function openHandoffModal({ title, bodyHtml, href, ctaLabel }) {
+  p5ModalTitleEl.textContent = title;
+  p5ModalBodyEl.innerHTML = bodyHtml;
+  p5ModalOpenLink.href = href;
+  p5ModalOpenLink.textContent = ctaLabel;
+  p5ModalEl.hidden = false;
+  p5ModalOpenLink.focus();
+}
+
 btnCopyJs.addEventListener('click', () => copyWithFeedback(btnCopyJs, jsEditor.getValue()));
 btnOpenP5.addEventListener('click', async () => {
   const ok = await copyText(jsEditor.getValue());
-  if (ok) {
-    p5ModalTitleEl.textContent = 'Code copied';
-    p5ModalBodyEl.innerHTML =
-      "<code>sketch.js</code> is copied to your clipboard. Click below and we'll open <code>editor.p5js.org</code>. Just paste it in to run or save.";
-  } else {
-    p5ModalTitleEl.textContent = 'Opening p5.js Editor';
-    p5ModalBodyEl.innerHTML =
-      "Clipboard access was blocked. Copy <code>sketch.js</code> using the Copy button, then click below and we'll open <code>editor.p5js.org</code>.";
-  }
-  p5ModalEl.hidden = false;
-  p5ModalOpenLink.focus();
+  openHandoffModal({
+    title: ok ? 'Code copied' : 'Opening p5.js Editor',
+    bodyHtml: ok
+      ? "<code>sketch.js</code> is copied to your clipboard. Click below and we'll open <code>editor.p5js.org</code>. Just paste it in to run or save."
+      : "Clipboard access was blocked. Copy <code>sketch.js</code> using the Copy button, then click below and we'll open <code>editor.p5js.org</code>.",
+    href: 'https://editor.p5js.org/',
+    ctaLabel: 'Continue to p5.js ↗',
+  });
 });
-btnCopySvg.addEventListener('click', () => {
-  const content =
-    state.mode === 'custom'
-      ? modelToSVG(getOverlaySvgModel())
-      : state.svgOpen
-      ? svgEditor.getValue()
-      : modelToSVG(state.model);
-  copyWithFeedback(btnCopySvg, content);
+btnCopySvg.addEventListener('click', () => copyWithFeedback(btnCopySvg, getCurrentSvgMarkup()));
+btnOpenSvgViewer.addEventListener('click', async () => {
+  const ok = await copyText(getCurrentSvgMarkup());
+  openHandoffModal({
+    title: ok ? 'SVG copied' : 'Opening SVG Viewer',
+    bodyHtml: ok
+      ? "<code>sketch.svg</code> is copied to your clipboard. Click below and we'll open <code>svgviewer.dev</code>. Just paste it in to preview, optimize, or export."
+      : "Clipboard access was blocked. Copy <code>sketch.svg</code> using the Copy button, then click below and we'll open <code>svgviewer.dev</code>.",
+    href: 'https://www.svgviewer.dev/',
+    ctaLabel: 'Continue to SVG Viewer ↗',
+  });
 });
 
 function downloadFile(filename, content, mimeType) {

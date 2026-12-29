@@ -30,7 +30,7 @@ Both modes persist independently in `localStorage` (`draw5:v3`), so switching ba
 - **Files, in-place Save & exports**:
   - `Open` (`Ctrl/Cmd+O`) or drag-and-drop `.svg` / `.js` files: SVG converts to `sketch.js`, declarative JS converts to `sketch.svg`, generative JS auto-opens in **Generative** mode with a notice. Use `Add to canvas` to merge shapes.
   - `Save` (`Ctrl/Cmd+S`) and `Save as...` (`Ctrl/Cmd+Shift+S` under **Export**): uses the File System Access API (Chrome/Edge/Brave) to update your linked local file directly in place with an unsaved-changes dot (`*`). Falls back to file download in other browsers. Draw and Generative modes track separate file links, so saving generative code from a saved SVG suggests `<name>-gen.js` and keeps your SVG safe.
-  - `Copy`, **`Open in p5 ↗`** confirmation modal (copies `sketch.js` and opens `editor.p5js.org`), plus export to **JS**, **SVG** (in Draw mode), and **PNG**.
+  - `Copy`, **`Open in p5 ↗`** (copies `sketch.js` and opens `editor.p5js.org`), **`SVG Viewer ↗`** (copies `sketch.svg` and opens `svgviewer.dev`), plus export to **JS**, **SVG** (in Draw mode), and **PNG**.
 - **Shortcuts dialog, icons & themes**: click the keyboard icon or press **`?`** for the full shortcuts reference. Uses unified `24x24` Lucide SVG icons, Dark/Light theme toggle (`draw5:theme`) with pre-paint boot styling, `Departure Mono` for the **Draw5** logotype and footer, `Inter` for UI controls, and `JetBrains Mono` for CodeMirror 6 editors with live console/error reporting.
 
 ## Development
