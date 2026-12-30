@@ -136,6 +136,8 @@ export function createInspectorController({
   const inspOpacityVal = document.getElementById('insp-opacity-val');
   const btnGroup = document.getElementById('btn-group');
   const btnUngroup = document.getElementById('btn-ungroup');
+  const pathfinderBlockEl = document.getElementById('inspector-pathfinder-block');
+  const pathfinderBtns = Array.from(document.querySelectorAll('[data-pathfinder]'));
   const btnShowAll = document.getElementById('btn-show-all');
   const btnUnlockAll = document.getElementById('btn-unlock-all');
   const inspFillGroup = document.getElementById('inspector-fill-group');
@@ -977,6 +979,9 @@ export function createInspectorController({
       }
       if (btnUngroup) {
         btnUngroup.disabled = !selected.some((s) => s.groupId);
+      }
+      if (pathfinderBlockEl) {
+        pathfinderBlockEl.hidden = selected.length < 2;
       }
 
       const allLines = selected.every((s) => s.type === 'line');

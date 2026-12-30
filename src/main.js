@@ -51,6 +51,7 @@ import {
   snapPenPoint,
 } from './tools.js';
 import { createOverlayRenderer } from './overlay.js';
+import { runPathfinder } from './pathfinder.js';
 import {
   CURATED_FONTS,
   loadFontFaces,
@@ -258,6 +259,7 @@ const inspOpacity = document.getElementById('insp-opacity');
 const inspOpacityVal = document.getElementById('insp-opacity-val');
 const btnGroup = document.getElementById('btn-group');
 const btnUngroup = document.getElementById('btn-ungroup');
+const pathfinderBtns = Array.from(document.querySelectorAll('[data-pathfinder]'));
 const btnShowAll = document.getElementById('btn-show-all');
 const btnUnlockAll = document.getElementById('btn-unlock-all');
 const fillModeStrip = document.getElementById('fill-mode-strip');
@@ -3970,6 +3972,42 @@ btnDuplicate.addEventListener('click', duplicateSelected);
 btnDelete.addEventListener('click', deleteSelected);
 if (btnGroup) btnGroup.addEventListener('click', groupSelected);
 if (btnUngroup) btnUngroup.addEventListener('click', ungroupSelected);
+for (const btn of pathfinderBtns) {
+  btn.addEventListener('click', () => {
+    const op = btn.dataset.pathfinder;
+    const selected = getSelectedShapes();
+    if (selected.length < 2) return;
+    const shapes = getActiveShapes();
+    const idSet = new Set(selected.map((s) => s.id));
+    // Ordered bottom-to-top matching canvas z-order
+    const ordered = shapes.filter((s) => idSet.has(s.id));
+    const res = runPathfinder(op, ordered, shapes);
+    if (res.error) {
+      showToast(res.error, 'error', 2600);
+      return;
+    }
+    const resultShapes = res.shapes || [];
+    if (resultShapes.length === 0) return;
+    pushHistory();
+    let insertIdx = -1;
+    const remaining = [];
+    for (let i = 0; i < shapes.length; i++) {
+      if (idSet.has(shapes[i].id)) {
+        insertIdx = remaining.length;
+      } else {
+        remaining.push(shapes[i]);
+      }
+    }
+    if (insertIdx === -1) insertIdx = remaining.length;
+    remaining.splice(insertIdx, 0, ...resultShapes);
+    setActiveShapes(remaining);
+    setSelection(resultShapes.map((s) => s.id));
+    applyActiveChange({ run: true });
+    const labels = { unite: 'United', subtract: 'Minus Front', intersect: 'Intersected', exclude: 'Excluded' };
+    const extra = resultShapes.length > 1 ? ` (${resultShapes.length} shapes, grouped)` : '';
+    showToast(`${labels[op] || 'Pathfinder'}${extra}`, 'synced', 2000);
+  });
+}
 if (btnShowAll) btnShowAll.addEventListener('click', showAllShapes);
 if (btnUnlockAll) btnUnlockAll.addEventListener('click', unlockAllShapes);
 inspDup.addEventListener('click', duplicateSelected);

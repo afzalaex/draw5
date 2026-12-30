@@ -1331,7 +1331,8 @@ input[type='range']::-moz-range-thumb {
   gap: 3px;
 }
 
-.distribute-strip {
+.distribute-strip,
+.pathfinder-strip {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 3px;

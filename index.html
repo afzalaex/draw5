@@ -471,6 +471,7 @@
                         </div>
                       </div>
                     </div>
+
                   </div>
                 </div>
 
@@ -559,6 +560,7 @@
                         </div>
                       </div>
                     </div>
+
                   </div>
 
                   <div id="inspector-path-row" class="inspector-row" hidden>
@@ -715,6 +717,7 @@
                         <div id="grad-presets-grid" class="grad-presets-grid" role="group" aria-label="Gradient presets"></div>
                       </div>
                     </div>
+
                   </div>
 
                   <div class="inspector-color-block">
@@ -844,6 +847,39 @@
                           </svg>
                         </button>
                       </div>
+                    </div>
+
+                  </div>
+
+                  <div id="inspector-pathfinder-block" class="distribute-block" hidden>
+                    <div class="align-header-row">
+                      <span class="inspector-sublabel">Pathfinder</span>
+                    </div>
+                    <div class="pathfinder-strip" role="group" aria-label="Boolean shape operations">
+                      <button type="button" class="align-btn" data-pathfinder="unite" title="Unite: merge selected shapes into one" aria-label="Unite shapes">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                          <path d="M4 4h11v5h5v11H9v-5H4Z" fill="currentColor" fill-opacity="0.32" />
+                        </svg>
+                      </button>
+                      <button type="button" class="align-btn" data-pathfinder="subtract" title="Minus Front: punch top shape(s) out of bottom shape" aria-label="Minus Front">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                          <path d="M4 4h11v5H9v6H4Z" fill="currentColor" fill-opacity="0.38" />
+                          <rect x="9" y="9" width="11" height="11" stroke-dasharray="2.5 2" />
+                        </svg>
+                      </button>
+                      <button type="button" class="align-btn" data-pathfinder="intersect" title="Intersect: keep only overlapping area" aria-label="Intersect shapes">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                          <rect x="4" y="4" width="11" height="11" stroke-opacity="0.45" />
+                          <rect x="9" y="9" width="11" height="11" stroke-opacity="0.45" />
+                          <rect x="9" y="9" width="6" height="6" fill="currentColor" fill-opacity="0.48" />
+                        </svg>
+                      </button>
+                      <button type="button" class="align-btn" data-pathfinder="exclude" title="Exclude: keep non-overlapping areas and punch overlap" aria-label="Exclude overlap">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                          <path d="M4 4h11v5H9v6H4Z" fill="currentColor" fill-opacity="0.38" />
+                          <path d="M15 9h5v11H9v-5h6Z" fill="currentColor" fill-opacity="0.38" />
+                        </svg>
+                      </button>
                     </div>
                   </div>
 

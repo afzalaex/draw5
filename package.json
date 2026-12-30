@@ -19,7 +19,8 @@
     "@fontsource/inter": "^5.1.0",
     "codemirror": "^6.0.1",
     "opentype.js": "^2.0.2",
-    "p5": "^1.11.3"
+    "p5": "^1.11.3",
+    "polygon-clipping": "^0.15.7"
   },
   "devDependencies": {
     "vite": "^6.0.0"
