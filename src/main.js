@@ -192,6 +192,7 @@ const btnExportJs = document.getElementById('btn-export-js');
 const btnExportSvg = document.getElementById('btn-export-svg');
 const btnExportPng = document.getElementById('btn-export-png');
 const btnClear = document.getElementById('btn-clear');
+const btnGenClear = document.getElementById('btn-gen-clear');
 const btnShortcuts = document.getElementById('btn-shortcuts');
 const btnTheme = document.getElementById('btn-theme');
 const shortcutsModalEl = document.getElementById('shortcuts-modal');
@@ -2066,6 +2067,38 @@ btnClear.addEventListener('click', () => {
   applyModelChange({ run: true });
 });
 
+if (btnGenClear) {
+  btnGenClear.addEventListener('click', () => {
+    if (state.mode !== 'custom') return;
+    const disp = getDisplaySize();
+    const w = Math.max(50, roundNum(disp.width, 0) || 1000);
+    const h = Math.max(50, roundNum(disp.height, 0) || 1000);
+    const blankCode = [
+      'function setup() {',
+      `  createCanvas(${w}, ${h});`,
+      '  noLoop();',
+      '}',
+      '',
+      'function draw() {',
+      '  background(0);',
+      '}',
+      '',
+    ].join('\n');
+    pushHistory();
+    state.generativeCode = blankCode;
+    state.overlayShapes = [];
+    clearSelection();
+    state.penDraft = null;
+    jsEditor.setValue(blankCode, { silent: true });
+    updateFrameDimensions();
+    updateMeta();
+    setSyncStatus();
+    persistState();
+    runSketch(blankCode);
+    showToast('Cleared generative canvas. Press Ctrl/Cmd+Z to undo.', 'custom', 3600);
+  });
+}
+
 // Generative mode hides the banner buttons — no listeners needed.
 
 function applyTheme(nextTheme) {
@@ -2742,6 +2775,7 @@ function applySnapshot(snap) {
   state.mode = snap.mode || 'model';
   clearSelection();
   if (state.mode === 'custom' && typeof snap.code === 'string' && snap.code) {
+    state.generativeCode = snap.code;
     jsEditor.setValue(snap.code, { silent: true });
   }
   updateHistoryButtons();

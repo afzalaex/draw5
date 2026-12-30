@@ -392,6 +392,16 @@ a {
   font-weight: 600;
 }
 
+.gen-note-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.gen-clear-btn {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 /* Disabled button uses muted colors (not parent opacity) so tooltip stays 100% crisp */
 .action-btn.is-disabled {
   color: var(--color-text-subtle);
