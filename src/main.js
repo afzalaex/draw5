@@ -215,7 +215,6 @@ const btnShortcuts = document.getElementById('btn-shortcuts');
 const btnTheme = document.getElementById('btn-theme');
 const shortcutsModalEl = document.getElementById('shortcuts-modal');
 const shortcutsModalCloseBtn = document.getElementById('shortcuts-modal-close');
-const shortcutsModalDoneBtn = document.getElementById('shortcuts-modal-done');
 
 // Style bar
 const fillEnabledEl = document.getElementById('fill-enabled');
@@ -2806,7 +2805,7 @@ strokeColorEl.addEventListener('input', () => {
 function openShortcutsModal() {
   closeAllMenus();
   shortcutsModalEl.hidden = false;
-  shortcutsModalDoneBtn.focus();
+  shortcutsModalCloseBtn.focus();
 }
 
 function closeShortcutsModal() {
@@ -2815,7 +2814,6 @@ function closeShortcutsModal() {
 
 btnShortcuts.addEventListener('click', openShortcutsModal);
 shortcutsModalCloseBtn.addEventListener('click', closeShortcutsModal);
-shortcutsModalDoneBtn.addEventListener('click', closeShortcutsModal);
 shortcutsModalEl.addEventListener('click', (event) => {
   if (event.target === shortcutsModalEl) closeShortcutsModal();
 });
