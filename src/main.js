@@ -17,6 +17,7 @@ import {
   getShapeBounds,
   getShapeCenter,
   getShapeLabel,
+  getTextLocalBox,
   hexToRgb,
   hitTestShapes,
   nextGroupId,
@@ -273,6 +274,7 @@ const gradAnglePills = Array.from(document.querySelectorAll('[data-grad-angle]')
 const btnGradSwap = document.getElementById('btn-grad-swap');
 const gradPresetsGrid = document.getElementById('grad-presets-grid');
 const inspTextContent = document.getElementById('insp-text-content');
+const canvasTextEditor = document.getElementById('canvas-text-editor');
 const btnFontPicker = document.getElementById('btn-font-picker');
 const fontPickerPanel = document.getElementById('font-picker-panel');
 const fontSearchInput = document.getElementById('font-search-input');
@@ -491,6 +493,7 @@ const state = {
   customOutlineFontName: '',
   selectedGradStopIdx: 0,
   fontFilterCat: 'all',
+  editingTextId: null,
   fileLinks: {
     model: { handle: null, name: null, kind: null, savedContent: null },
     custom: { handle: null, name: null, kind: null, savedContent: null },
@@ -882,6 +885,10 @@ function fitSketchFrame() {
       runner.repaint();
     });
   }
+  if (state.editingTextId) {
+    const editingShape = getActiveShapes().find((s) => s.id === state.editingTextId);
+    if (editingShape) positionCanvasTextEditor(editingShape);
+  }
 }
 
 function clearConsole() {
@@ -1080,8 +1087,142 @@ function renderLiveModel() {
   clearConsole();
   state.pendingShapePreview = null;
   setSyncStatus();
-  runner.renderModel(state.model);
+  const payload = state.editingTextId
+    ? { ...state.model, editingTextId: state.editingTextId }
+    : state.model;
+  runner.renderModel(payload);
   renderOverlay();
+}
+
+function positionCanvasTextEditor(shape) {
+  if (!canvasTextEditor || !shape || shape.type !== 'text' || !overlayCtrl) return;
+  const map = overlayCtrl.getOverlayViewportMapping();
+  const frameRect = sketchFrameEl.getBoundingClientRect();
+  const scale = map.scale;
+  const offX = map.offsetX - frameRect.left;
+  const offY = map.offsetY - frameRect.top;
+  const lb = getTextLocalBox(shape);
+  const fSizePx = Math.max(8, (Number(shape.fontSize) || 64) * scale);
+  const lHeight = Math.max(0.7, Number(shape.lineHeight) || 1.15);
+  const lSpacePx = (Number(shape.letterSpacing) || 0) * scale;
+  const fWeight = Number(shape.fontWeight) >= 600 || shape.fontWeight === 'bold' ? 700 : 400;
+  const fam = shape.fontFamily || 'Inter';
+  const rot = Number(shape.rotation) || 0;
+  const color = shape.gradient?.from
+    ? shape.gradient.from
+    : shape.fill
+    ? formatCssColor(shape.fill)
+    : '#ffffff';
+
+  const padW = Math.max(12, 16 * scale);
+  const widthPx = Math.max(36, lb.w * scale + padW);
+  const heightPx = Math.max(fSizePx * lHeight, lb.lines.length * fSizePx * lHeight + 4);
+  const leftPx =
+    shape.align === 'center'
+      ? offX + shape.x * scale - widthPx / 2
+      : shape.align === 'right'
+      ? offX + shape.x * scale - widthPx
+      : offX + shape.x * scale;
+  const topPx = offY + shape.y * scale;
+
+  canvasTextEditor.style.left = `${roundNum(leftPx, 1)}px`;
+  canvasTextEditor.style.top = `${roundNum(topPx, 1)}px`;
+  canvasTextEditor.style.width = `${roundNum(widthPx, 1)}px`;
+  canvasTextEditor.style.height = `${roundNum(heightPx, 1)}px`;
+  canvasTextEditor.style.fontFamily = `"${fam}", sans-serif`;
+  canvasTextEditor.style.fontSize = `${roundNum(fSizePx, 2)}px`;
+  canvasTextEditor.style.fontWeight = String(fWeight);
+  canvasTextEditor.style.lineHeight = String(lHeight);
+  canvasTextEditor.style.letterSpacing = `${roundNum(lSpacePx, 2)}px`;
+  canvasTextEditor.style.textAlign = shape.align || 'left';
+  canvasTextEditor.style.color = color;
+  canvasTextEditor.style.opacity =
+    shape.opacity != null && Number(shape.opacity) < 100
+      ? String(roundNum(Math.max(0.15, shape.opacity / 100), 2))
+      : '1';
+  if (Math.abs(rot) >= 0.05) {
+    const ox = offX + lb.cx * scale - leftPx;
+    const oy = offY + lb.cy * scale - topPx;
+    canvasTextEditor.style.transformOrigin = `${roundNum(ox, 1)}px ${roundNum(oy, 1)}px`;
+    canvasTextEditor.style.transform = `rotate(${rot}deg)`;
+  } else {
+    canvasTextEditor.style.transform = '';
+  }
+}
+
+let textEditClosing = false;
+function openCanvasTextEditor(shape, { selectAll = false, recordUndo = true } = {}) {
+  if (!canvasTextEditor || !shape || shape.type !== 'text') return;
+  if (state.editingTextId && state.editingTextId !== shape.id) {
+    closeCanvasTextEditor();
+  }
+  state.editingTextId = shape.id;
+  setSelection([shape.id]);
+  if (recordUndo) pushHistory();
+  canvasTextEditor.value = String(shape.text ?? '');
+  canvasTextEditor.hidden = false;
+  positionCanvasTextEditor(shape);
+  syncStyleControlsFromSelection();
+  updateMeta();
+  renderLiveModel();
+  requestAnimationFrame(() => {
+    if (!canvasTextEditor || canvasTextEditor.hidden) return;
+    canvasTextEditor.focus();
+    if (selectAll) canvasTextEditor.select();
+    else {
+      const len = canvasTextEditor.value.length;
+      canvasTextEditor.setSelectionRange(len, len);
+    }
+  });
+}
+
+function closeCanvasTextEditor() {
+  if (textEditClosing || !state.editingTextId) return;
+  textEditClosing = true;
+  const editId = state.editingTextId;
+  state.editingTextId = null;
+  if (canvasTextEditor) {
+    canvasTextEditor.hidden = true;
+  }
+  const shapes = getActiveShapes();
+  const idx = shapes.findIndex((s) => s.id === editId);
+  if (idx !== -1 && shapes[idx].type === 'text') {
+    const raw = shapes[idx].text ?? '';
+    if (String(raw).trim() === '') {
+      shapes.splice(idx, 1);
+      clearSelection();
+    }
+  }
+  textEditClosing = false;
+  applyActiveChange({ run: true });
+}
+
+if (canvasTextEditor) {
+  canvasTextEditor.addEventListener('input', () => {
+    if (!state.editingTextId) return;
+    const shape = getActiveShapes().find((s) => s.id === state.editingTextId);
+    if (!shape || shape.type !== 'text') return;
+    shape.text = canvasTextEditor.value;
+    if (inspTextContent && document.activeElement !== inspTextContent) {
+      inspTextContent.value = shape.text;
+    }
+    positionCanvasTextEditor(shape);
+    if (state.mode === 'model') {
+      jsEditor.setValue(modelToP5(state.model), { silent: true });
+      svgEditor.setValue(modelToSVG(state.model), { silent: true });
+    }
+    persistState();
+    inspectorCtrl?.renderLayersList();
+  });
+  canvasTextEditor.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+      e.preventDefault();
+      canvasTextEditor.blur();
+    }
+  });
+  canvasTextEditor.addEventListener('blur', () => {
+    closeCanvasTextEditor();
+  });
 }
 
 function applyModelChange({
@@ -1643,7 +1784,12 @@ overlayEl.addEventListener('pointerdown', (event) => {
     return;
   }
 
+  if (state.editingTextId) {
+    closeCanvasTextEditor();
+  }
+
   if (state.tool === 'text') {
+    event.preventDefault();
     const style = currentStyleForTool('text');
     const shape = {
       id: nextShapeId(),
@@ -1668,13 +1814,8 @@ overlayEl.addEventListener('pointerdown', (event) => {
     for (const btn of toolButtons) {
       btn.classList.toggle('active', btn.dataset.tool === 'select');
     }
-    if (!state.inspectorOpen) inspectorCtrl?.setInspectorOpen(true);
     updateOverlayClass();
-    applyActiveChange({ previewShape: shape });
-    if (inspTextContent) {
-      inspTextContent.focus();
-      inspTextContent.select();
-    }
+    openCanvasTextEditor(shape, { selectAll: true, recordUndo: false });
     return;
   }
 
@@ -1726,15 +1867,8 @@ overlayEl.addEventListener('dblclick', (event) => {
     const pt = getCanvasCoords(event);
     const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (hit && hit.type === 'text') {
-      setSelection([hit.id]);
-      if (!state.inspectorOpen) inspectorCtrl?.setInspectorOpen(true);
-      syncStyleControlsFromSelection();
-      updateMeta();
-      renderOverlay();
-      if (inspTextContent) {
-        inspTextContent.focus();
-        inspTextContent.select();
-      }
+      event.preventDefault();
+      openCanvasTextEditor(hit, { selectAll: false, recordUndo: true });
       return;
     }
     if (hit && hit.type === 'path') {

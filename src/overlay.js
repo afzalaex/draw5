@@ -784,11 +784,12 @@ export function createOverlayRenderer({
 
     if (shape.type === 'text') {
       const lb = getTextLocalBox(shape);
+      const tPad = 4;
       renderTransformBox({
-        x: lb.x - pad,
-        y: lb.y - pad,
-        w: Math.max(16, lb.w + pad * 2),
-        h: Math.max(16, lb.h + pad * 2),
+        x: lb.x - tPad,
+        y: lb.y - tPad,
+        w: Math.max(14, lb.w + tPad * 2),
+        h: Math.max(14, lb.h + tPad * 2),
         cx: lb.cx,
         cy: lb.cy,
         rot: Number(shape.rotation) || 0,
@@ -1065,6 +1066,8 @@ export function createOverlayRenderer({
             ? `${roundNum(Math.hypot(s.x2 - s.x1, s.y2 - s.y1), 0)} px`
             : s.type === 'circle'
             ? `Ø ${roundNum(s.d, 0)}`
+            : s.type === 'text'
+            ? `${roundNum(s.fontSize, 0)} px`
             : `${roundNum(s.type === 'rect' || s.type === 'ellipse' ? s.w : b.w, 0)} × ${roundNum(
                 s.type === 'rect' || s.type === 'ellipse' ? s.h : b.h,
                 0
@@ -1079,7 +1082,9 @@ export function createOverlayRenderer({
     if (state.penDraft) renderPenDraft();
 
     const selected = getSelectedShapes();
-    if (selected.length === 1) {
+    if (state.editingTextId) {
+      // Hide selection frame/handles while editing text directly on canvas
+    } else if (selected.length === 1) {
       renderSelectionHandles(selected[0]);
       renderRefAnchorMarker(selected);
     } else if (selected.length > 1) {

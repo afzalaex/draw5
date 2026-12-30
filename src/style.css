@@ -2312,6 +2312,27 @@ html.is-generative .inspector-footer {
   cursor: not-allowed;
 }
 
+.canvas-text-editor {
+  position: absolute;
+  z-index: 20;
+  margin: 0;
+  padding: 0;
+  border: 1px dashed #e0475b;
+  background: transparent;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  color: #ffffff;
+  caret-color: #e0475b;
+  box-shadow: none;
+  transform-origin: center center;
+}
+
+.canvas-text-editor::selection {
+  background: rgba(224, 71, 91, 0.35);
+}
+
 .pane-footer {
   display: flex;
   align-items: center;

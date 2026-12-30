@@ -227,9 +227,10 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
         applyColor(p, 'background', model.background || [0, 0, 0]);
 
         var shapes = model.shapes || [];
+        var editingTextId = model.editingTextId || null;
         for (var i = 0; i < shapes.length; i++) {
           var s = shapes[i];
-          if (s.hidden) continue;
+          if (s.hidden || (editingTextId && s.id === editingTextId)) continue;
           var hasOp = s.opacity != null && s.opacity < 100;
           if (hasOp) {
             p.push();
@@ -328,30 +329,53 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
             p.textStyle(fWeight);
             p.textLeading(fSize * lHeight);
             p.textAlign(tAlign, p.TOP);
-            if (p.drawingContext && 'letterSpacing' in p.drawingContext) {
+            var hasNativeLS = Boolean(p.drawingContext && 'letterSpacing' in p.drawingContext);
+            if (hasNativeLS) {
               p.drawingContext.letterSpacing = lSpace + 'px';
             }
-            var maxTW = 16;
+            var ctxT = p.drawingContext;
+            var prevBase = ctxT ? ctxT.textBaseline : 'top';
+            if (ctxT) ctxT.textBaseline = 'top';
+            var maxTW = 12;
+            var inkTop = 0;
+            var inkBot = Math.max(fSize * 0.9, tLines.length * fSize * lHeight);
+            var gotTop = false;
             for (var li = 0; li < tLines.length; li++) {
-              var lw = p.textWidth(tLines[li] || ' ') + lSpace * Math.max(0, (tLines[li] || '').length - 1);
+              var tLine = tLines[li];
+              var probe = tLine.length > 0 ? tLine : ' ';
+              var m = ctxT && ctxT.measureText ? ctxT.measureText(probe) : null;
+              var manualLS = hasNativeLS ? 0 : lSpace * Math.max(0, probe.length - 1);
+              var rawLW = m ? m.width : p.textWidth(probe);
+              if (m && tLine.length > 0 && isFinite(m.actualBoundingBoxRight) && isFinite(m.actualBoundingBoxLeft)) {
+                rawLW = Math.max(rawLW, Math.max(0, m.actualBoundingBoxLeft) + m.actualBoundingBoxRight);
+              }
+              var lw = (tLine.length > 0 ? rawLW : fSize * 0.35) + manualLS;
               if (lw > maxTW) maxTW = lw;
+              if (m && tLine.length > 0 && isFinite(m.actualBoundingBoxAscent) && isFinite(m.actualBoundingBoxDescent)) {
+                if (!gotTop) {
+                  inkTop = li * fSize * lHeight - m.actualBoundingBoxAscent;
+                  gotTop = true;
+                }
+                inkBot = li * fSize * lHeight + m.actualBoundingBoxDescent;
+              }
             }
-            var tH = Math.max(fSize * 0.9, tLines.length * fSize * lHeight);
+            if (ctxT) ctxT.textBaseline = prevBase;
+            var tH = Math.max(fSize * 0.5, inkBot - inkTop);
             var tLeft = s.align === 'center' ? s.x - maxTW * 0.5 : s.align === 'right' ? s.x - maxTW : s.x;
             var tCx = tLeft + maxTW * 0.5;
-            var tCy = s.y + tH * 0.5;
+            var tCy = s.y + inkTop + tH * 0.5;
             var tRot = Number(s.rotation) || 0;
             if (Math.abs(tRot) >= 0.05) {
               p.translate(tCx, tCy);
               p.rotate(p.radians(tRot));
               if (hasGrad) applyGradient(p, s.gradient, -maxTW * 0.5, -tH * 0.5, maxTW, tH);
               var drawX = s.align === 'center' ? 0 : s.align === 'right' ? maxTW * 0.5 : -maxTW * 0.5;
-              p.text(txt, drawX, -tH * 0.5);
+              p.text(txt, drawX, -inkTop - tH * 0.5);
             } else {
-              if (hasGrad) applyGradient(p, s.gradient, tLeft, s.y, maxTW, tH);
+              if (hasGrad) applyGradient(p, s.gradient, tLeft, s.y + inkTop, maxTW, tH);
               p.text(txt, s.x, s.y);
             }
-            if (p.drawingContext && 'letterSpacing' in p.drawingContext) {
+            if (hasNativeLS) {
               p.drawingContext.letterSpacing = '0px';
             }
             p.pop();

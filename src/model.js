@@ -323,13 +323,41 @@ export function getTextLocalBox(shape) {
 
   const ctx = getMeasureCtx();
   let maxW = 0;
+  let inkTop = 0;
+  let inkBottom = Math.max(fontSize * 0.9, lines.length * lh);
+
   if (ctx) {
     ctx.font = `${fontWeight} ${fontSize}px "${family}", sans-serif`;
-    for (const line of lines) {
-      const m = ctx.measureText(line || ' ');
-      const extra = letterSpacing * Math.max(0, (line || '').length - 1);
-      maxW = Math.max(maxW, m.width + extra);
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    const hasNativeSpacing = 'letterSpacing' in ctx;
+    if (hasNativeSpacing) ctx.letterSpacing = `${letterSpacing}px`;
+
+    let gotFirstMetrics = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const probe = line.length > 0 ? line : ' ';
+      const m = ctx.measureText(probe);
+      const manualExtra = hasNativeSpacing ? 0 : letterSpacing * Math.max(0, probe.length - 1);
+      const leftPad = line.length > 0 && Number.isFinite(m.actualBoundingBoxLeft) ? Math.max(0, m.actualBoundingBoxLeft) : 0;
+      const rightEdge =
+        line.length > 0 && Number.isFinite(m.actualBoundingBoxRight)
+          ? Math.max(m.width, leftPad + m.actualBoundingBoxRight)
+          : m.width;
+      maxW = Math.max(maxW, (line.length > 0 ? rightEdge : fontSize * 0.35) + manualExtra);
+
+      if (line.length > 0 && Number.isFinite(m.actualBoundingBoxAscent) && Number.isFinite(m.actualBoundingBoxDescent)) {
+        if (!gotFirstMetrics) {
+          inkTop = i * lh - m.actualBoundingBoxAscent;
+          gotFirstMetrics = true;
+        }
+        inkBottom = i * lh + m.actualBoundingBoxDescent;
+      } else if (!gotFirstMetrics && i === lines.length - 1) {
+        inkTop = 0;
+        inkBottom = Math.max(fontSize * 0.9, lines.length * lh);
+      }
     }
+    if (hasNativeSpacing) ctx.letterSpacing = '0px';
   } else {
     for (const line of lines) {
       const est = Math.max(1, (line || '').length) * fontSize * 0.58 + letterSpacing * Math.max(0, (line || '').length - 1);
@@ -337,11 +365,12 @@ export function getTextLocalBox(shape) {
     }
   }
 
-  const w = Math.max(16, roundNum(maxW, 1));
-  const h = Math.max(fontSize * 0.9, roundNum(lines.length * lh, 1));
+  const w = Math.max(12, roundNum(maxW, 1));
+  const rawH = inkBottom - inkTop;
+  const h = Math.max(fontSize * 0.5, roundNum(Number.isFinite(rawH) && rawH > 0 ? rawH : lines.length * lh, 1));
   const x = align === 'center' ? shape.x - w / 2 : align === 'right' ? shape.x - w : shape.x;
-  const y = shape.y;
-  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2, lines, lh };
+  const y = roundNum(shape.y + inkTop, 1);
+  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2, lines, lh, inkTop, inkBottom };
 }
 
 export function getShapeCenter(shape) {
@@ -849,14 +878,42 @@ export function resizeShapeByHandle(orig, handle, pt, { shiftKey = false, altKey
   if (orig.type === 'text') {
     const lb = getTextLocalBox(orig);
     const rot = Number(orig.rotation) || 0;
+    const origSize = Math.max(8, Number(orig.fontSize) || 64);
     const [lx, ly] = rot ? rotatePoint(pt.x, pt.y, lb.cx, lb.cy, -rot) : [pt.x, pt.y];
-    const distX = hasE || hasW ? Math.abs(lx - lb.cx) * 2 : lb.w;
-    const distY = hasN || hasS ? Math.abs(ly - lb.cy) * 2 : lb.h;
-    const scaleX = hasE || hasW ? distX / Math.max(8, lb.w) : 1;
-    const scaleY = hasN || hasS ? distY / Math.max(8, lb.h) : 1;
-    const f = Math.max(0.15, hasE || hasW ? (hasN || hasS ? Math.max(scaleX, scaleY) : scaleX) : scaleY);
-    const nextSize = Math.max(8, Math.min(600, roundNum((Number(orig.fontSize) || 64) * f, 0)));
-    return { ...orig, fontSize: nextSize };
+
+    const anchorLX = altKey ? lb.cx : hasW ? lb.x + lb.w : hasE ? lb.x : lb.cx;
+    const anchorLY = altKey ? lb.cy : hasN ? lb.y + lb.h : hasS ? lb.y : lb.cy;
+    const origW = Math.max(8, lb.w);
+    const origH = Math.max(8, lb.h);
+
+    let scaleX = 1;
+    let scaleY = 1;
+    if (hasE || hasW) {
+      const rawW = altKey ? Math.abs(lx - lb.cx) * 2 : hasE ? lx - anchorLX : anchorLX - lx;
+      scaleX = Math.max(0.08, rawW / origW);
+    }
+    if (hasN || hasS) {
+      const rawH = altKey ? Math.abs(ly - lb.cy) * 2 : hasS ? ly - anchorLY : anchorLY - ly;
+      scaleY = Math.max(0.08, rawH / origH);
+    }
+
+    const k =
+      (hasE || hasW) && (hasN || hasS)
+        ? Math.max(scaleX, scaleY)
+        : hasE || hasW
+        ? scaleX
+        : scaleY;
+
+    const nextSize = Math.max(8, Math.min(600, roundNum(origSize * k, 1)));
+    const actualK = nextSize / origSize;
+    const [anchorWX, anchorWY] = rot ? rotatePoint(anchorLX, anchorLY, lb.cx, lb.cy, rot) : [anchorLX, anchorLY];
+
+    return {
+      ...orig,
+      x: roundNum(anchorWX + (orig.x - anchorWX) * actualK, 1),
+      y: roundNum(anchorWY + (orig.y - anchorWY) * actualK, 1),
+      fontSize: nextSize,
+    };
   }
 
   return orig;
