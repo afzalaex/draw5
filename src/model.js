@@ -125,7 +125,9 @@ export function cloneShape(shape) {
     ...shape,
     fill: shape.fill ? [...shape.fill] : null,
     stroke: shape.stroke ? [...shape.stroke] : null,
+    gradient: shape.gradient ? { ...shape.gradient } : undefined,
     points: shape.points ? shape.points.map(([x, y]) => [x, y]) : undefined,
+    contours: shape.contours ? shape.contours.map((c) => c.map(([x, y]) => [x, y])) : undefined,
   };
 }
 
@@ -199,6 +201,10 @@ export function getShapeLabel(shape) {
       return 'Line';
     case 'path':
       return shape.closed ? 'Polygon' : 'Path';
+    case 'text': {
+      const preview = String(shape.text || '').replace(/\s+/g, ' ').trim();
+      return preview ? `T "${preview.slice(0, 12)}"` : 'Text';
+    }
     default:
       return 'Shape';
   }
@@ -268,6 +274,49 @@ export function getRotatedRectCorners(shape) {
   return raw.map(([px, py]) => rotatePoint(px, py, cx, cy, rot));
 }
 
+let measureCtx = null;
+function getMeasureCtx() {
+  if (measureCtx) return measureCtx;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  measureCtx = c.getContext('2d');
+  return measureCtx;
+}
+
+export function getTextLocalBox(shape) {
+  const text = String(shape.text ?? 'TEXT');
+  const lines = text.split('\n');
+  const fontSize = Math.max(8, Number(shape.fontSize) || 64);
+  const fontWeight = Number(shape.fontWeight) >= 600 || shape.fontWeight === 'bold' ? 700 : 400;
+  const family = shape.fontFamily || 'Inter';
+  const letterSpacing = Number(shape.letterSpacing) || 0;
+  const lineHeight = Math.max(0.7, Number(shape.lineHeight) || 1.15);
+  const align = shape.align || 'left';
+  const lh = fontSize * lineHeight;
+
+  const ctx = getMeasureCtx();
+  let maxW = 0;
+  if (ctx) {
+    ctx.font = `${fontWeight} ${fontSize}px "${family}", sans-serif`;
+    for (const line of lines) {
+      const m = ctx.measureText(line || ' ');
+      const extra = letterSpacing * Math.max(0, (line || '').length - 1);
+      maxW = Math.max(maxW, m.width + extra);
+    }
+  } else {
+    for (const line of lines) {
+      const est = Math.max(1, (line || '').length) * fontSize * 0.58 + letterSpacing * Math.max(0, (line || '').length - 1);
+      maxW = Math.max(maxW, est);
+    }
+  }
+
+  const w = Math.max(16, roundNum(maxW, 1));
+  const h = Math.max(fontSize * 0.9, roundNum(lines.length * lh, 1));
+  const x = align === 'center' ? shape.x - w / 2 : align === 'right' ? shape.x - w : shape.x;
+  const y = shape.y;
+  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2, lines, lh };
+}
+
 export function getShapeCenter(shape) {
   switch (shape.type) {
     case 'circle':
@@ -277,6 +326,10 @@ export function getShapeCenter(shape) {
       return { x: shape.x + shape.w / 2, y: shape.y + shape.h / 2 };
     case 'line':
       return { x: (shape.x1 + shape.x2) / 2, y: (shape.y1 + shape.y2) / 2 };
+    case 'text': {
+      const b = getTextLocalBox(shape);
+      return { x: b.cx, y: b.cy };
+    }
     case 'path': {
       const b = getShapeBounds(shape);
       return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
@@ -343,6 +396,38 @@ export function getShapeBounds(shape) {
         if (px > maxX) maxX = px;
         if (py > maxY) maxY = py;
       }
+      if (shape.contours) {
+        for (const c of shape.contours) {
+          for (const [px, py] of c) {
+            if (px < minX) minX = px;
+            if (py < minY) minY = py;
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+          }
+        }
+      }
+      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    }
+    case 'text': {
+      const lb = getTextLocalBox(shape);
+      const rot = Number(shape.rotation) || 0;
+      if (!rot) return { x: lb.x, y: lb.y, w: lb.w, h: lb.h };
+      const corners = [
+        [lb.x, lb.y],
+        [lb.x + lb.w, lb.y],
+        [lb.x + lb.w, lb.y + lb.h],
+        [lb.x, lb.y + lb.h],
+      ].map(([px, py]) => rotatePoint(px, py, lb.cx, lb.cy, rot));
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [cx, cy] of corners) {
+        if (cx < minX) minX = cx;
+        if (cy < minY) minY = cy;
+        if (cx > maxX) maxX = cx;
+        if (cy > maxY) maxY = cy;
+      }
       return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
     }
     default:
@@ -377,6 +462,7 @@ export function translateShape(shape, dx, dy) {
     case 'circle':
     case 'ellipse':
     case 'rect':
+    case 'text':
       return { ...shape, x: roundNum(shape.x + rx), y: roundNum(shape.y + ry) };
     case 'line':
       return {
@@ -390,6 +476,9 @@ export function translateShape(shape, dx, dy) {
       return {
         ...shape,
         points: shape.points.map(([px, py]) => [roundNum(px + rx), roundNum(py + ry)]),
+        contours: shape.contours
+          ? shape.contours.map((c) => c.map(([px, py]) => [roundNum(px + rx), roundNum(py + ry)]))
+          : undefined,
       };
     default:
       return shape;
@@ -455,6 +544,26 @@ export function rotateShape(shape, angleDeg, pivotX, pivotY) {
           const [nx, ny] = rotatePoint(vx, vy, px, py, delta);
           return [roundNum(nx, 1), roundNum(ny, 1)];
         }),
+        contours: shape.contours
+          ? shape.contours.map((c) =>
+              c.map(([vx, vy]) => {
+                const [nx, ny] = rotatePoint(vx, vy, px, py, delta);
+                return [roundNum(nx, 1), roundNum(ny, 1)];
+              })
+            )
+          : undefined,
+      };
+      if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+      else delete out.rotation;
+      return out;
+    }
+    case 'text': {
+      const [ncx, ncy] = rotatePoint(ctr.x, ctr.y, px, py, delta);
+      const nextRot = normalizeAngle((Number(shape.rotation) || 0) + delta);
+      const out = {
+        ...shape,
+        x: roundNum(shape.x + (ncx - ctr.x), 1),
+        y: roundNum(shape.y + (ncy - ctr.y), 1),
       };
       if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
       else delete out.rotation;
@@ -534,6 +643,29 @@ export function scaleShape(shape, sx, sy, pivotX, pivotY) {
           roundNum(px + (vx - px) * sx, 1),
           roundNum(py + (vy - py) * sy, 1),
         ]),
+        contours: shape.contours
+          ? shape.contours.map((c) =>
+              c.map(([vx, vy]) => [roundNum(px + (vx - px) * sx, 1), roundNum(py + (vy - py) * sy, 1)])
+            )
+          : undefined,
+      };
+      if (flipped && shape.rotation) {
+        const nextRot = normalizeAngle(-shape.rotation);
+        if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
+        else delete out.rotation;
+      }
+      return out;
+    }
+    case 'text': {
+      const nx = px + (shape.x - px) * sx;
+      const ny = py + (shape.y - py) * sy;
+      const factor = (absX + absY) / 2;
+      const nextSize = Math.max(8, Math.min(600, roundNum((Number(shape.fontSize) || 64) * factor, 1)));
+      const out = {
+        ...shape,
+        x: roundNum(nx, 1),
+        y: roundNum(ny, 1),
+        fontSize: nextSize,
       };
       if (flipped && shape.rotation) {
         const nextRot = normalizeAngle(-shape.rotation);
@@ -687,6 +819,19 @@ export function resizeShapeByHandle(orig, handle, pt, { shiftKey = false, altKey
     return scaleShape(orig, sx * signX, sy * signY, anchorX, anchorY);
   }
 
+  if (orig.type === 'text') {
+    const lb = getTextLocalBox(orig);
+    const rot = Number(orig.rotation) || 0;
+    const [lx, ly] = rot ? rotatePoint(pt.x, pt.y, lb.cx, lb.cy, -rot) : [pt.x, pt.y];
+    const distX = hasE || hasW ? Math.abs(lx - lb.cx) * 2 : lb.w;
+    const distY = hasN || hasS ? Math.abs(ly - lb.cy) * 2 : lb.h;
+    const scaleX = hasE || hasW ? distX / Math.max(8, lb.w) : 1;
+    const scaleY = hasN || hasS ? distY / Math.max(8, lb.h) : 1;
+    const f = Math.max(0.15, hasE || hasW ? (hasN || hasS ? Math.max(scaleX, scaleY) : scaleX) : scaleY);
+    const nextSize = Math.max(8, Math.min(600, roundNum((Number(orig.fontSize) || 64) * f, 0)));
+    return { ...orig, fontSize: nextSize };
+  }
+
   return orig;
 }
 
@@ -779,8 +924,12 @@ export function hitTestShape(shape, px, py) {
       const pts = shape.points || [];
       if (pts.length === 0) return false;
       if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= strokeTol;
-      if (shape.closed && shape.fill && pts.length >= 3 && pointInPolygon(px, py, pts)) {
-        return true;
+      if (shape.closed && (shape.fill || shape.gradient) && pts.length >= 3 && pointInPolygon(px, py, pts)) {
+        if (shape.contours?.some((c) => c.length >= 3 && pointInPolygon(px, py, c))) {
+          // Inside a hole contour
+        } else {
+          return true;
+        }
       }
       const segCount = shape.closed ? pts.length : pts.length - 1;
       for (let i = 0; i < segCount; i++) {
@@ -788,7 +937,27 @@ export function hitTestShape(shape, px, py) {
         const b = pts[(i + 1) % pts.length];
         if (distToSegment(px, py, a[0], a[1], b[0], b[1]) <= strokeTol) return true;
       }
+      if (shape.contours) {
+        for (const c of shape.contours) {
+          for (let i = 0; i < c.length; i++) {
+            const a = c[i];
+            const b = c[(i + 1) % c.length];
+            if (distToSegment(px, py, a[0], a[1], b[0], b[1]) <= strokeTol) return true;
+          }
+        }
+      }
       return false;
+    }
+    case 'text': {
+      const lb = getTextLocalBox(shape);
+      const rot = Number(shape.rotation) || 0;
+      const [lx, ly] = rot ? rotatePoint(px, py, lb.cx, lb.cy, -rot) : [px, py];
+      return (
+        lx >= lb.x - 6 &&
+        lx <= lb.x + lb.w + 6 &&
+        ly >= lb.y - 6 &&
+        ly <= lb.y + lb.h + 6
+      );
     }
     default:
       return false;
@@ -797,7 +966,49 @@ export function hitTestShape(shape, px, py) {
 
 export function hitTestShapes(shapes, px, py) {
   for (let i = shapes.length - 1; i >= 0; i--) {
-    if (hitTestShape(shapes[i], px, py)) return shapes[i];
+    const s = shapes[i];
+    if (s.hidden || s.locked) continue;
+    if (hitTestShape(s, px, py)) return s;
   }
   return null;
+}
+
+let groupSeq = 1;
+
+export function nextGroupId(existingShapes = []) {
+  const used = new Set();
+  for (const s of existingShapes) {
+    if (s?.groupId) {
+      used.add(s.groupId);
+      const m = /^g-(\d+)$/.exec(s.groupId);
+      if (m) groupSeq = Math.max(groupSeq, Number(m[1]) + 1);
+    }
+  }
+  let id = `g-${groupSeq++}`;
+  while (used.has(id)) id = `g-${groupSeq++}`;
+  return id;
+}
+
+export function getSelectableShapes(shapes) {
+  return (shapes || []).filter((s) => !s.hidden && !s.locked);
+}
+
+export function expandIdsWithGroups(shapes, ids) {
+  const byId = new Map((shapes || []).map((s) => [s.id, s]));
+  const groupIds = new Set();
+  const out = new Set();
+  for (const id of ids || []) {
+    const s = byId.get(id);
+    if (!s || s.hidden || s.locked) continue;
+    out.add(s.id);
+    if (s.groupId) groupIds.add(s.groupId);
+  }
+  if (groupIds.size > 0) {
+    for (const s of shapes || []) {
+      if (s.groupId && groupIds.has(s.groupId) && !s.hidden && !s.locked) {
+        out.add(s.id);
+      }
+    }
+  }
+  return Array.from(out);
 }

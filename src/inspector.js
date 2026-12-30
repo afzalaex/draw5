@@ -88,6 +88,15 @@ export function createInspectorController({
   pushHistory,
   applyActiveChange,
   reorderShape,
+  reorderGroup,
+  toggleShapeHidden,
+  toggleShapeLocked,
+  toggleGroupHidden,
+  toggleGroupLocked,
+  selectGroup,
+  ungroupById,
+  showAllShapes,
+  unlockAllShapes,
   deleteSelected,
   persistState,
   fitSketchFrame,
@@ -121,7 +130,33 @@ export function createInspectorController({
   const inspectorPathRow = document.getElementById('inspector-path-row');
   const shapeClosedEl = document.getElementById('shape-closed');
   const btnEditVertices = document.getElementById('btn-edit-vertices');
-  const inspectorFillGroup = document.getElementById('inspector-fill-group');
+  const inspOpacity = document.getElementById('insp-opacity');
+  const inspOpacityVal = document.getElementById('insp-opacity-val');
+  const btnGroup = document.getElementById('btn-group');
+  const btnUngroup = document.getElementById('btn-ungroup');
+  const btnShowAll = document.getElementById('btn-show-all');
+  const btnUnlockAll = document.getElementById('btn-unlock-all');
+  const inspFillGroup = document.getElementById('inspector-fill-group');
+  const fillModeStrip = document.getElementById('fill-mode-strip');
+  const fillModeBtns = fillModeStrip ? Array.from(fillModeStrip.querySelectorAll('[data-fill-mode]')) : [];
+  const inspSolidFillControls = document.getElementById('insp-solid-fill-controls');
+  const inspGradControls = document.getElementById('insp-grad-controls');
+  const inspGradFrom = document.getElementById('insp-grad-from');
+  const inspGradFromHex = document.getElementById('insp-grad-from-hex');
+  const inspGradTo = document.getElementById('insp-grad-to');
+  const inspGradToHex = document.getElementById('insp-grad-to-hex');
+  const inspGradAngleRow = document.getElementById('insp-grad-angle-row');
+  const inspGradAngle = document.getElementById('insp-grad-angle');
+  const inspGradAngleVal = document.getElementById('insp-grad-angle-val');
+  const inspectorTextBlock = document.getElementById('inspector-text-block');
+  const inspTextContent = document.getElementById('insp-text-content');
+  const inspTextFont = document.getElementById('insp-text-font');
+  const inspTextWeight = document.getElementById('insp-text-weight');
+  const inspTextSize = document.getElementById('insp-text-size');
+  const inspTextSpacing = document.getElementById('insp-text-spacing');
+  const inspTextLeading = document.getElementById('insp-text-leading');
+  const textAlignBtns = Array.from(document.querySelectorAll('[data-text-align]'));
+  const outlineFontNote = document.getElementById('outline-font-note');
   const inspFillEnabled = document.getElementById('insp-fill-enabled');
   const inspFillColor = document.getElementById('insp-fill-color');
   const inspFillHex = document.getElementById('insp-fill-hex');
@@ -476,10 +511,137 @@ export function createInspectorController({
     });
   }
 
+  const makeIcon = (paths) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    }
+    return svg;
+  };
+  const eyeIcon = (hidden) =>
+    hidden
+      ? makeIcon(['M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49', 'M14.084 14.158a3 3 0 0 1-4.242-4.242', 'M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143', 'm2 2 20 20'])
+      : makeIcon(['M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z']);
+  const lockIcon = (locked) =>
+    locked
+      ? makeIcon(['M7 11V7a5 5 0 0 1 10 0v4', 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z'])
+      : makeIcon(['M7 11V7a5 5 0 0 1 9.9-1', 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z']);
+
+  function buildLayerRow(shape, idx, shapesLength, isChild = false) {
+    const row = document.createElement('div');
+    row.className = 'layer-item';
+    if (isChild) row.classList.add('layer-child');
+    if (isSelected(shape.id)) row.classList.add('selected');
+    if (shape.hidden) row.classList.add('is-hidden');
+    if (shape.locked) row.classList.add('is-locked');
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(isSelected(shape.id)));
+
+    const swatch = document.createElement('span');
+    swatch.className = 'layer-swatch';
+    if (shape.gradient?.from && shape.gradient?.to) {
+      swatch.style.background =
+        shape.gradient.type === 'radial'
+          ? `radial-gradient(circle, ${shape.gradient.from}, ${shape.gradient.to})`
+          : `linear-gradient(${Number(shape.gradient.angle) || 0}deg, ${shape.gradient.from}, ${shape.gradient.to})`;
+    } else {
+      const previewColor = shape.fill || shape.stroke;
+      swatch.style.background = previewColor ? formatCssColor(previewColor) : 'transparent';
+    }
+
+    const name = document.createElement('span');
+    name.className = 'layer-name';
+    name.textContent = shape.name || `${getShapeLabel(shape)} ${idx + 1}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'layer-actions';
+
+    const btnEye = document.createElement('button');
+    btnEye.type = 'button';
+    btnEye.className = `layer-act-btn${shape.hidden ? ' is-active' : ''}`;
+    btnEye.title = shape.hidden ? 'Show layer' : 'Hide layer';
+    btnEye.setAttribute('aria-label', btnEye.title);
+    btnEye.appendChild(eyeIcon(Boolean(shape.hidden)));
+    btnEye.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleShapeHidden?.(shape.id);
+    });
+
+    const btnLock = document.createElement('button');
+    btnLock.type = 'button';
+    btnLock.className = `layer-act-btn${shape.locked ? ' is-active' : ''}`;
+    btnLock.title = shape.locked ? 'Unlock layer' : 'Lock layer';
+    btnLock.setAttribute('aria-label', btnLock.title);
+    btnLock.appendChild(lockIcon(Boolean(shape.locked)));
+    btnLock.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleShapeLocked?.(shape.id);
+    });
+
+    const btnUp = document.createElement('button');
+    btnUp.type = 'button';
+    btnUp.className = 'layer-act-btn';
+    btnUp.title = 'Bring forward';
+    btnUp.textContent = '↑';
+    btnUp.disabled = idx === shapesLength - 1;
+    btnUp.addEventListener('click', (e) => {
+      e.stopPropagation();
+      reorderShape(shape.id, 1);
+    });
+
+    const btnDown = document.createElement('button');
+    btnDown.type = 'button';
+    btnDown.className = 'layer-act-btn';
+    btnDown.title = 'Send backward';
+    btnDown.textContent = '↓';
+    btnDown.disabled = idx === 0;
+    btnDown.addEventListener('click', (e) => {
+      e.stopPropagation();
+      reorderShape(shape.id, -1);
+    });
+
+    const btnRm = document.createElement('button');
+    btnRm.type = 'button';
+    btnRm.className = 'layer-act-btn';
+    btnRm.title = 'Delete shape';
+    btnRm.textContent = '×';
+    btnRm.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setSelection([shape.id]);
+      deleteSelected();
+    });
+
+    actions.append(btnEye, btnLock, btnUp, btnDown, btnRm);
+    row.append(swatch, name, actions);
+    row.addEventListener('click', (e) => {
+      if (shape.hidden || shape.locked) return;
+      setTool('select');
+      if (e.shiftKey) toggleSelection(shape.id);
+      else setSelection([shape.id]);
+      syncStyleControlsFromSelection();
+      updateMeta();
+      renderOverlay();
+    });
+    return row;
+  }
+
   function renderLayersList() {
     layersListEl.innerHTML = '';
     const shapes = getActiveShapes();
     layerCountEl.textContent = String(shapes.length);
+    if (btnShowAll) btnShowAll.hidden = !shapes.some((s) => s.hidden);
+    if (btnUnlockAll) btnUnlockAll.hidden = !shapes.some((s) => s.locked);
 
     if (shapes.length === 0 && state.mode !== 'custom') {
       const empty = document.createElement('div');
@@ -489,70 +651,103 @@ export function createInspectorController({
       return;
     }
 
-    for (let i = shapes.length - 1; i >= 0; i--) {
-      const shape = shapes[i];
-      const row = document.createElement('div');
-      row.className = 'layer-item';
-      if (isSelected(shape.id)) row.classList.add('selected');
-      row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(isSelected(shape.id)));
+    let i = shapes.length - 1;
+    while (i >= 0) {
+      const gid = shapes[i].groupId;
+      if (gid) {
+        let start = i;
+        while (start - 1 >= 0 && shapes[start - 1].groupId === gid) start--;
+        const members = shapes.slice(start, i + 1);
+        const allHidden = members.every((m) => m.hidden);
+        const allLocked = members.every((m) => m.locked);
+        const selectableMembers = members.filter((m) => !m.hidden && !m.locked);
+        const allSel = selectableMembers.length > 0 && selectableMembers.every((m) => isSelected(m.id));
 
-      const swatch = document.createElement('span');
-      swatch.className = 'layer-swatch';
-      const previewColor = shape.fill || shape.stroke;
-      swatch.style.background = previewColor ? formatCssColor(previewColor) : 'transparent';
+        const grow = document.createElement('div');
+        grow.className = 'layer-item layer-group-row';
+        if (allSel) grow.classList.add('selected');
+        if (allHidden) grow.classList.add('is-hidden');
+        if (allLocked) grow.classList.add('is-locked');
 
-      const name = document.createElement('span');
-      name.className = 'layer-name';
-      name.textContent = `${getShapeLabel(shape)} ${i + 1}`;
+        const badge = document.createElement('span');
+        badge.className = 'layer-group-badge';
+        badge.textContent = `G${members.length}`;
 
-      const actions = document.createElement('div');
-      actions.className = 'layer-actions';
+        const gname = document.createElement('span');
+        gname.className = 'layer-name';
+        gname.textContent = `Group (${members.length})`;
 
-      const btnUp = document.createElement('button');
-      btnUp.type = 'button';
-      btnUp.className = 'layer-act-btn';
-      btnUp.title = 'Bring forward';
-      btnUp.textContent = '↑';
-      btnUp.disabled = i === shapes.length - 1;
-      btnUp.addEventListener('click', (e) => {
-        e.stopPropagation();
-        reorderShape(shape.id, 1);
-      });
+        const gactions = document.createElement('div');
+        gactions.className = 'layer-actions';
 
-      const btnDown = document.createElement('button');
-      btnDown.type = 'button';
-      btnDown.className = 'layer-act-btn';
-      btnDown.title = 'Send backward';
-      btnDown.textContent = '↓';
-      btnDown.disabled = i === 0;
-      btnDown.addEventListener('click', (e) => {
-        e.stopPropagation();
-        reorderShape(shape.id, -1);
-      });
+        const gEye = document.createElement('button');
+        gEye.type = 'button';
+        gEye.className = `layer-act-btn${allHidden ? ' is-active' : ''}`;
+        gEye.title = allHidden ? 'Show group' : 'Hide group';
+        gEye.appendChild(eyeIcon(allHidden));
+        gEye.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleGroupHidden?.(gid);
+        });
 
-      const btnRm = document.createElement('button');
-      btnRm.type = 'button';
-      btnRm.className = 'layer-act-btn';
-      btnRm.title = 'Delete shape';
-      btnRm.textContent = '×';
-      btnRm.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setSelection([shape.id]);
-        deleteSelected();
-      });
+        const gLock = document.createElement('button');
+        gLock.type = 'button';
+        gLock.className = `layer-act-btn${allLocked ? ' is-active' : ''}`;
+        gLock.title = allLocked ? 'Unlock group' : 'Lock group';
+        gLock.appendChild(lockIcon(allLocked));
+        gLock.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleGroupLocked?.(gid);
+        });
 
-      actions.append(btnUp, btnDown, btnRm);
-      row.append(swatch, name, actions);
-      row.addEventListener('click', (e) => {
-        setTool('select');
-        if (e.shiftKey) toggleSelection(shape.id);
-        else setSelection([shape.id]);
-        syncStyleControlsFromSelection();
-        updateMeta();
-        renderOverlay();
-      });
-      layersListEl.appendChild(row);
+        const gUp = document.createElement('button');
+        gUp.type = 'button';
+        gUp.className = 'layer-act-btn';
+        gUp.title = 'Bring group forward';
+        gUp.textContent = '↑';
+        gUp.disabled = i === shapes.length - 1;
+        gUp.addEventListener('click', (e) => {
+          e.stopPropagation();
+          reorderGroup?.(gid, 1);
+        });
+
+        const gDown = document.createElement('button');
+        gDown.type = 'button';
+        gDown.className = 'layer-act-btn';
+        gDown.title = 'Send group backward';
+        gDown.textContent = '↓';
+        gDown.disabled = start === 0;
+        gDown.addEventListener('click', (e) => {
+          e.stopPropagation();
+          reorderGroup?.(gid, -1);
+        });
+
+        const gUngroup = document.createElement('button');
+        gUngroup.type = 'button';
+        gUngroup.className = 'layer-act-btn';
+        gUngroup.title = 'Ungroup';
+        gUngroup.setAttribute('aria-label', 'Ungroup');
+        gUngroup.appendChild(makeIcon(['M5 5h6v6H5z', 'M13 13h6v6h-6z', 'M11 8h4v5', 'M8 11v4h5']));
+        gUngroup.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ungroupById?.(gid);
+        });
+
+        gactions.append(gEye, gLock, gUp, gDown, gUngroup);
+        grow.append(badge, gname, gactions);
+        grow.addEventListener('click', (e) => {
+          selectGroup?.(gid, { additive: e.shiftKey });
+        });
+        layersListEl.appendChild(grow);
+
+        for (let k = i; k >= start; k--) {
+          layersListEl.appendChild(buildLayerRow(shapes[k], k, shapes.length, true));
+        }
+        i = start - 1;
+      } else {
+        layersListEl.appendChild(buildLayerRow(shapes[i], i, shapes.length, false));
+        i--;
+      }
     }
 
     if (state.mode === 'custom') {
@@ -639,6 +834,11 @@ export function createInspectorController({
             buildGeomField('X2', shape.x2, (v) => mutateGeom((s) => (s.x2 = v))),
             buildGeomField('Y2', shape.y2, (v) => mutateGeom((s) => (s.y2 = v)))
           );
+        } else if (shape.type === 'text') {
+          inspectorGeomEl.append(
+            buildGeomField('X', shape.x, (v) => mutateGeom((s) => (s.x = v))),
+            buildGeomField('Y', shape.y, (v) => mutateGeom((s) => (s.y = v)))
+          );
         } else if (shape.type === 'path') {
           const b = getShapeBounds(shape);
           const pivot = getTransformPivot([shape], state.refAnchor);
@@ -681,6 +881,28 @@ export function createInspectorController({
           inspectorGeomEl.append(...fields);
         }
 
+        const isText = shape.type === 'text';
+        if (inspectorTextBlock) {
+          inspectorTextBlock.hidden = !isText;
+          if (isText) {
+            if (inspTextContent && document.activeElement !== inspTextContent) {
+              inspTextContent.value = String(shape.text ?? '');
+            }
+            if (inspTextFont) inspTextFont.value = shape.fontFamily || 'Inter';
+            if (inspTextWeight) inspTextWeight.value = String(Number(shape.fontWeight) >= 600 || shape.fontWeight === 'bold' ? 700 : 400);
+            if (inspTextSize && document.activeElement !== inspTextSize) inspTextSize.value = String(roundNum(Number(shape.fontSize) || 64, 0));
+            if (inspTextSpacing && document.activeElement !== inspTextSpacing) inspTextSpacing.value = String(roundNum(Number(shape.letterSpacing) || 0, 1));
+            if (inspTextLeading && document.activeElement !== inspTextLeading) inspTextLeading.value = String(roundNum(Number(shape.lineHeight) || 1.15, 2));
+            for (const b of textAlignBtns) {
+              b.classList.toggle('active', b.dataset.textAlign === (shape.align || 'left'));
+            }
+            if (outlineFontNote) {
+              outlineFontNote.textContent = state.customOutlineFontName
+                ? `Outlines: ${state.customOutlineFontName}`
+                : 'Outlines: Inter (load any .ttf/.otf/.woff)';
+            }
+          }
+        }
         const isPath = shape.type === 'path';
         inspectorPathRow.hidden = !isPath;
         if (isPath) {
@@ -720,6 +942,7 @@ export function createInspectorController({
             mutateGroup((s) => scaleShape(s, sx, sy, pivot.x, pivot.y));
           })
         );
+        if (inspectorTextBlock) inspectorTextBlock.hidden = true;
         if (document.activeElement !== inspRotationInput) {
           const sharedRot = getSelectionRotation(selected);
           if (sharedRot !== null) {
@@ -737,22 +960,56 @@ export function createInspectorController({
         inspScaleInput.value = '100';
       }
 
+      const opPct = primary.opacity != null ? roundNum(primary.opacity, 0) : 100;
+      if (inspOpacity) inspOpacity.value = String(Math.max(0, Math.min(100, opPct)));
+      if (inspOpacityVal) inspOpacityVal.textContent = `${opPct}%`;
+
+      if (btnGroup) {
+        const uniqGroups = new Set(selected.map((s) => s.groupId || null));
+        const alreadyOneGroup = selected.every((s) => s.groupId) && uniqGroups.size === 1;
+        btnGroup.disabled = selected.length < 2 || alreadyOneGroup;
+      }
+      if (btnUngroup) {
+        btnUngroup.disabled = !selected.some((s) => s.groupId);
+      }
+
       const allLines = selected.every((s) => s.type === 'line');
-      inspectorFillGroup.hidden = allLines;
+      inspFillGroup.hidden = allLines;
       if (!allLines) {
         const fillable = selected.find((s) => s.type !== 'line') || primary;
-        inspFillEnabled.checked = Boolean(fillable.fill);
-        if (fillable.fill) {
-          const fh = rgbToHex(fillable.fill);
-          inspFillColor.value = fh;
-          if (document.activeElement !== inspFillHex) inspFillHex.value = fh;
+        const hasFillOrGrad = Boolean(fillable.fill || fillable.gradient);
+        inspFillEnabled.checked = hasFillOrGrad;
+        const mode = fillable.gradient ? fillable.gradient.type || 'linear' : 'solid';
+        for (const btn of fillModeBtns) {
+          btn.classList.toggle('active', btn.dataset.fillMode === mode);
+          btn.disabled = !hasFillOrGrad;
         }
-        inspFillColor.disabled = !fillable.fill;
-        inspFillHex.disabled = !fillable.fill;
-        const fa = fillable.fill ? getColorAlphaPercent(fillable.fill) : 100;
-        inspFillAlpha.value = String(fa);
-        inspFillAlpha.disabled = !fillable.fill;
-        inspFillAlphaVal.textContent = `${fa}%`;
+        if (inspSolidFillControls) inspSolidFillControls.hidden = mode !== 'solid';
+        if (inspGradControls) inspGradControls.hidden = mode === 'solid' || !hasFillOrGrad;
+        if (mode === 'solid') {
+          if (fillable.fill) {
+            const fh = rgbToHex(fillable.fill);
+            inspFillColor.value = fh;
+            if (document.activeElement !== inspFillHex) inspFillHex.value = fh;
+          }
+          inspFillColor.disabled = !fillable.fill;
+          inspFillHex.disabled = !fillable.fill;
+          const fa = fillable.fill ? getColorAlphaPercent(fillable.fill) : 100;
+          inspFillAlpha.value = String(fa);
+          inspFillAlpha.disabled = !fillable.fill;
+          inspFillAlphaVal.textContent = `${fa}%`;
+        } else if (fillable.gradient) {
+          const fromHex = fillable.gradient.from || '#e0475b';
+          const toHex = fillable.gradient.to || '#4da6ff';
+          if (inspGradFrom) inspGradFrom.value = fromHex;
+          if (inspGradFromHex && document.activeElement !== inspGradFromHex) inspGradFromHex.value = fromHex;
+          if (inspGradTo) inspGradTo.value = toHex;
+          if (inspGradToHex && document.activeElement !== inspGradToHex) inspGradToHex.value = toHex;
+          if (inspGradAngleRow) inspGradAngleRow.hidden = mode !== 'linear';
+          const ang = roundNum(Number(fillable.gradient.angle) || 0, 0);
+          if (inspGradAngle) inspGradAngle.value = String(((ang % 360) + 360) % 360);
+          if (inspGradAngleVal) inspGradAngleVal.textContent = `${((ang % 360) + 360) % 360}°`;
+        }
       }
 
       inspStrokeEnabled.checked = Boolean(primary.stroke);

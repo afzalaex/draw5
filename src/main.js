@@ -6,15 +6,18 @@ import {
   createEmptyModel,
   createStarterModel,
   ensureUniqueShapeIds,
+  expandIdsWithGroups,
   formatCssColor,
   getColorAlphaPercent,
   getCombinedBounds,
   getRotatedRectCorners,
+  getSelectableShapes,
   getShapeBounds,
   getShapeCenter,
   getShapeLabel,
   hexToRgb,
   hitTestShapes,
+  nextGroupId,
   nextShapeId,
   normalizeAngle,
   resizeShapeByHandle,
@@ -45,6 +48,10 @@ import {
   snapPenPoint,
 } from './tools.js';
 import { createOverlayRenderer } from './overlay.js';
+import {
+  convertTextShapeToPaths,
+  loadCustomOutlineFont,
+} from './text-outline.js';
 import { bindHexInput, createInspectorController } from './inspector.js';
 import { createPaletteController } from './palette.js';
 import { createFileIOController, downloadFile } from './file-io.js';
@@ -166,6 +173,7 @@ const TOOL_HINTS = {
   polygon: 'Drag outward from center · Shift snaps 15° · Up/Down arrows change sides',
   star: 'Drag outward from center · Shift snaps 15° · Up/Down points · Left/Right inner %',
   line: 'Drag to draw a line · Shift to snap 45°',
+  text: 'Click canvas to place editable type · convert to shapes for type art',
 };
 
 // ── DOM References ───────────────────────────────────────────────
@@ -238,6 +246,31 @@ const gridStepEl = document.getElementById('grid-step');
 const btnDeselect = document.getElementById('btn-deselect');
 const shapeClosedEl = document.getElementById('shape-closed');
 const btnEditVertices = document.getElementById('btn-edit-vertices');
+const inspOpacity = document.getElementById('insp-opacity');
+const inspOpacityVal = document.getElementById('insp-opacity-val');
+const btnGroup = document.getElementById('btn-group');
+const btnUngroup = document.getElementById('btn-ungroup');
+const btnShowAll = document.getElementById('btn-show-all');
+const btnUnlockAll = document.getElementById('btn-unlock-all');
+const fillModeStrip = document.getElementById('fill-mode-strip');
+const fillModeBtns = fillModeStrip ? Array.from(fillModeStrip.querySelectorAll('[data-fill-mode]')) : [];
+const inspGradFrom = document.getElementById('insp-grad-from');
+const inspGradFromHex = document.getElementById('insp-grad-from-hex');
+const inspGradTo = document.getElementById('insp-grad-to');
+const inspGradToHex = document.getElementById('insp-grad-to-hex');
+const inspGradAngle = document.getElementById('insp-grad-angle');
+const inspGradAngleVal = document.getElementById('insp-grad-angle-val');
+const btnGradSwap = document.getElementById('btn-grad-swap');
+const inspTextContent = document.getElementById('insp-text-content');
+const inspTextFont = document.getElementById('insp-text-font');
+const inspTextWeight = document.getElementById('insp-text-weight');
+const inspTextSize = document.getElementById('insp-text-size');
+const inspTextSpacing = document.getElementById('insp-text-spacing');
+const inspTextLeading = document.getElementById('insp-text-leading');
+const textAlignBtns = Array.from(document.querySelectorAll('[data-text-align]'));
+const btnTextToShapes = document.getElementById('btn-text-to-shapes');
+const btnOutlineFont = document.getElementById('btn-outline-font');
+const outlineFontInput = document.getElementById('outline-font-input');
 const inspFillEnabled = document.getElementById('insp-fill-enabled');
 const inspFillColor = document.getElementById('insp-fill-color');
 const inspFillHex = document.getElementById('insp-fill-hex');
@@ -439,6 +472,7 @@ const state = {
   },
   brushCursor: null,
   altPressed: false,
+  customOutlineFontName: '',
   fileLinks: {
     model: { handle: null, name: null, kind: null, savedContent: null },
     custom: { handle: null, name: null, kind: null, savedContent: null },
@@ -1553,10 +1587,18 @@ overlayEl.addEventListener('pointerdown', (event) => {
         : null;
 
     if (!keyCandidateId) {
+      const groupedIds = expandIdsWithGroups(getActiveShapes(), [hit.id]);
       if (event.shiftKey) {
-        toggleSelection(hit.id);
+        const allIn = groupedIds.every((id) => isSelected(id));
+        if (allIn) {
+          state.selectedIds = state.selectedIds.filter((id) => !groupedIds.includes(id));
+          if (state.selectedIds.length !== 1) state.vertexEditMode = false;
+          if (!state.selectedIds.includes(state.keyObjectId)) state.keyObjectId = null;
+        } else {
+          setSelection([...state.selectedIds, ...groupedIds]);
+        }
       } else if (!isSelected(hit.id)) {
-        setSelection([hit.id]);
+        setSelection(groupedIds);
       }
     }
     syncStyleControlsFromSelection();
@@ -1580,6 +1622,41 @@ overlayEl.addEventListener('pointerdown', (event) => {
     }
     updateOverlayClass();
     renderOverlay();
+    return;
+  }
+
+  if (state.tool === 'text') {
+    const style = currentStyleForTool('text');
+    const shape = {
+      id: nextShapeId(),
+      type: 'text',
+      text: 'TYPE',
+      x: pt.x,
+      y: pt.y,
+      fontFamily: 'Inter',
+      fontSize: 72,
+      fontWeight: 700,
+      letterSpacing: 0,
+      lineHeight: 1.15,
+      align: 'left',
+      fill: style.fill ? [...style.fill] : [255, 255, 255],
+      stroke: null,
+      strokeWeight: 0,
+    };
+    pushHistory();
+    getActiveShapes().push(shape);
+    setSelection([shape.id]);
+    state.tool = 'select';
+    for (const btn of toolButtons) {
+      btn.classList.toggle('active', btn.dataset.tool === 'select');
+    }
+    if (!state.inspectorOpen) inspectorCtrl?.setInspectorOpen(true);
+    updateOverlayClass();
+    applyActiveChange({ previewShape: shape });
+    if (inspTextContent) {
+      inspTextContent.focus();
+      inspTextContent.select();
+    }
     return;
   }
 
@@ -1630,6 +1707,18 @@ overlayEl.addEventListener('dblclick', (event) => {
   if (state.tool === 'select') {
     const pt = getCanvasCoords(event);
     const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
+    if (hit && hit.type === 'text') {
+      setSelection([hit.id]);
+      if (!state.inspectorOpen) inspectorCtrl?.setInspectorOpen(true);
+      syncStyleControlsFromSelection();
+      updateMeta();
+      renderOverlay();
+      if (inspTextContent) {
+        inspTextContent.focus();
+        inspTextContent.select();
+      }
+      return;
+    }
     if (hit && hit.type === 'path') {
       setSelection([hit.id]);
       state.vertexEditMode = !state.vertexEditMode;
@@ -1797,9 +1886,12 @@ overlayEl.addEventListener('pointermove', (event) => {
     };
     if (box.w > 2 || box.h > 2) {
       state.drag.moved = true;
-      const hitIds = getActiveShapes()
-        .filter((s) => boundsIntersect(getShapeBounds(s), box))
-        .map((s) => s.id);
+      const hitIds = expandIdsWithGroups(
+        getActiveShapes(),
+        getActiveShapes()
+          .filter((s) => !s.hidden && !s.locked && boundsIntersect(getShapeBounds(s), box))
+          .map((s) => s.id)
+      );
       setSelection([...state.drag.baseIds, ...hitIds]);
       syncStyleControlsFromSelection();
       updateMeta();
@@ -1942,16 +2034,9 @@ function finishDrag(event) {
     if (isDupMove && drag.moved && drag.previewShapes?.length) {
       pushHistory();
       const shapes = getActiveShapes();
-      const newIds = [];
-      const newCopies = [];
-      for (const ps of drag.previewShapes) {
-        const copy = cloneShape(ps);
-        copy.id = nextShapeId();
-        shapes.push(copy);
-        newIds.push(copy.id);
-        newCopies.push(copy);
-      }
-      setSelection(newIds);
+      const newCopies = cloneShapesWithNewIds(drag.previewShapes, shapes);
+      for (const copy of newCopies) shapes.push(copy);
+      setSelection(newCopies.map((c) => c.id));
       applyActiveChange({ previewShape: newCopies.length === 1 ? newCopies[0] : null });
       return;
     }
@@ -2765,11 +2850,225 @@ btnPenCancel.addEventListener('click', () => {
   renderOverlay();
 });
 
+if (inspOpacity) {
+  inspOpacity.addEventListener('input', () => {
+    const pct = Math.max(0, Math.min(100, Number(inspOpacity.value)));
+    if (inspOpacityVal) inspOpacityVal.textContent = `${pct}%`;
+    mutateSelectedStyle((s) => {
+      if (pct >= 100) delete s.opacity;
+      else s.opacity = Math.round(pct);
+    }, false);
+  });
+}
+
 inspFillEnabled.addEventListener('change', () => {
   mutateSelectedStyle((s) => {
-    if (s.type !== 'line') s.fill = inspFillEnabled.checked ? hexToRgb(inspFillColor.value) : null;
+    if (s.type === 'line') return;
+    if (inspFillEnabled.checked) {
+      s.fill = hexToRgb(inspFillColor.value);
+    } else {
+      s.fill = null;
+      delete s.gradient;
+    }
   });
 });
+
+for (const btn of fillModeBtns) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.fillMode;
+    mutateSelectedStyle((s) => {
+      if (s.type === 'line') return;
+      if (mode === 'solid') {
+        if (s.gradient) {
+          s.fill = hexToRgb(s.gradient.from) || s.fill || hexToRgb(inspFillColor.value);
+          delete s.gradient;
+        }
+      } else {
+        const baseFrom = s.gradient?.from || (s.fill ? rgbToHex(s.fill) : inspFillColor.value);
+        const baseTo = s.gradient?.to || (baseFrom.toLowerCase() === '#4da6ff' ? '#e0475b' : '#4da6ff');
+        s.fill = hexToRgb(baseFrom) || [224, 71, 91];
+        s.gradient = {
+          type: mode,
+          angle: s.gradient?.angle != null ? s.gradient.angle : 45,
+          from: baseFrom,
+          to: baseTo,
+        };
+      }
+    });
+  });
+}
+
+if (inspGradFrom) {
+  inspGradFrom.addEventListener('input', () => {
+    const hex = inspGradFrom.value;
+    if (inspGradFromHex) inspGradFromHex.value = hex;
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line' && s.gradient) {
+        s.gradient = { ...s.gradient, from: hex };
+        s.fill = hexToRgb(hex) || s.fill;
+      }
+    }, false);
+  });
+}
+if (inspGradFromHex && inspGradFrom) {
+  bindHexInput(inspGradFromHex, inspGradFrom, (rgb, recordUndo) => {
+    const hex = rgbToHex(rgb);
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line' && s.gradient) {
+        s.gradient = { ...s.gradient, from: hex };
+        s.fill = rgb;
+      }
+    }, recordUndo);
+  });
+}
+if (inspGradTo) {
+  inspGradTo.addEventListener('input', () => {
+    const hex = inspGradTo.value;
+    if (inspGradToHex) inspGradToHex.value = hex;
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line' && s.gradient) {
+        s.gradient = { ...s.gradient, to: hex };
+      }
+    }, false);
+  });
+}
+if (inspGradToHex && inspGradTo) {
+  bindHexInput(inspGradToHex, inspGradTo, (rgb, recordUndo) => {
+    const hex = rgbToHex(rgb);
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line' && s.gradient) {
+        s.gradient = { ...s.gradient, to: hex };
+      }
+    }, recordUndo);
+  });
+}
+if (inspGradAngle) {
+  inspGradAngle.addEventListener('input', () => {
+    const ang = Number(inspGradAngle.value) || 0;
+    if (inspGradAngleVal) inspGradAngleVal.textContent = `${ang}°`;
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line' && s.gradient) {
+        s.gradient = { ...s.gradient, angle: ang };
+      }
+    }, false);
+  });
+}
+if (btnGradSwap) {
+  btnGradSwap.addEventListener('click', () => {
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line' && s.gradient) {
+        s.gradient = { ...s.gradient, from: s.gradient.to, to: s.gradient.from };
+        s.fill = hexToRgb(s.gradient.from) || s.fill;
+      }
+    });
+  });
+}
+
+if (inspTextContent) {
+  inspTextContent.addEventListener('input', () => {
+    mutateSelectedStyle((s) => {
+      if (s.type === 'text') s.text = inspTextContent.value;
+    }, false);
+  });
+}
+if (inspTextFont) {
+  inspTextFont.addEventListener('change', () => {
+    mutateSelectedStyle((s) => {
+      if (s.type === 'text') s.fontFamily = inspTextFont.value;
+    });
+  });
+}
+if (inspTextWeight) {
+  inspTextWeight.addEventListener('change', () => {
+    mutateSelectedStyle((s) => {
+      if (s.type === 'text') s.fontWeight = Number(inspTextWeight.value) >= 600 ? 700 : 400;
+    });
+  });
+}
+if (inspTextSize) {
+  inspTextSize.addEventListener('input', () => {
+    const val = Number(inspTextSize.value);
+    if (!Number.isFinite(val)) return;
+    mutateSelectedStyle((s) => {
+      if (s.type === 'text') s.fontSize = Math.max(8, Math.min(600, Math.round(val)));
+    }, false);
+  });
+}
+if (inspTextSpacing) {
+  inspTextSpacing.addEventListener('input', () => {
+    const val = Number(inspTextSpacing.value);
+    if (!Number.isFinite(val)) return;
+    mutateSelectedStyle((s) => {
+      if (s.type === 'text') s.letterSpacing = roundNum(val, 1);
+    }, false);
+  });
+}
+if (inspTextLeading) {
+  inspTextLeading.addEventListener('input', () => {
+    const val = Number(inspTextLeading.value);
+    if (!Number.isFinite(val)) return;
+    mutateSelectedStyle((s) => {
+      if (s.type === 'text') s.lineHeight = Math.max(0.7, Math.min(3, roundNum(val, 2)));
+    }, false);
+  });
+}
+for (const btn of textAlignBtns) {
+  btn.addEventListener('click', () => {
+    const align = btn.dataset.textAlign;
+    mutateSelectedStyle((s) => {
+      if (s.type === 'text') s.align = align;
+    });
+  });
+}
+if (btnOutlineFont && outlineFontInput) {
+  btnOutlineFont.addEventListener('click', () => outlineFontInput.click());
+  outlineFontInput.addEventListener('change', async () => {
+    const file = outlineFontInput.files?.[0];
+    outlineFontInput.value = '';
+    if (!file) return;
+    try {
+      const name = await loadCustomOutlineFont(file);
+      state.customOutlineFontName = name;
+      syncInspector();
+      showToast(`Outline font loaded: ${name}`, 'synced', 2400);
+    } catch (err) {
+      showToast(`Could not load font: ${err.message || err}`, 'error', 3200);
+    }
+  });
+}
+if (btnTextToShapes) {
+  btnTextToShapes.addEventListener('click', async () => {
+    const selected = getSelectedShape();
+    if (!selected || selected.type !== 'text') return;
+    const prevLabel = btnTextToShapes.textContent;
+    btnTextToShapes.disabled = true;
+    btnTextToShapes.textContent = 'Converting...';
+    try {
+      const shapes = getActiveShapes();
+      const idx = shapes.findIndex((s) => s.id === selected.id);
+      if (idx === -1) return;
+      const converted = await convertTextShapeToPaths(selected, shapes);
+      if (converted.length === 0) {
+        showToast('No visible glyphs to convert.', 'error', 2400);
+        return;
+      }
+      pushHistory();
+      shapes.splice(idx, 1, ...converted);
+      setSelection(converted.map((s) => s.id));
+      applyActiveChange({ run: true });
+      const msg =
+        converted.length > 1
+          ? `Converted to ${converted.length} shapes (grouped)`
+          : 'Converted text to editable path';
+      showToast(msg, 'synced', 2600);
+    } catch (err) {
+      showToast(`Outline conversion failed: ${err.message || err}`, 'error', 3200);
+    } finally {
+      btnTextToShapes.disabled = false;
+      btnTextToShapes.textContent = prevLabel;
+    }
+  });
+}
 
 inspFillColor.addEventListener('input', () => {
   mutateSelectedStyle((s) => {
@@ -3023,6 +3322,185 @@ function redo() {
   applySnapshot(state.redoStack.pop());
 }
 
+function cloneShapesWithNewIds(srcShapes, existingShapes, dx = 0, dy = 0) {
+  const groupMap = new Map();
+  const pool = [...existingShapes];
+  const copies = [];
+  for (const ps of srcShapes) {
+    const moved = dx || dy ? translateShape(ps, dx, dy) : ps;
+    const copy = cloneShape(moved);
+    copy.id = nextShapeId();
+    delete copy.locked;
+    if (copy.groupId) {
+      if (!groupMap.has(copy.groupId)) {
+        const ng = nextGroupId(pool);
+        groupMap.set(copy.groupId, ng);
+        pool.push({ groupId: ng });
+      }
+      copy.groupId = groupMap.get(copy.groupId);
+    }
+    copies.push(copy);
+  }
+  return copies;
+}
+
+function toggleShapeHidden(id) {
+  const shapes = getActiveShapes();
+  const s = shapes.find((item) => item.id === id);
+  if (!s) return;
+  pushHistory();
+  if (s.hidden) delete s.hidden;
+  else {
+    s.hidden = true;
+    state.selectedIds = state.selectedIds.filter((x) => x !== id);
+  }
+  applyActiveChange({ run: true });
+}
+
+function toggleShapeLocked(id) {
+  const shapes = getActiveShapes();
+  const s = shapes.find((item) => item.id === id);
+  if (!s) return;
+  pushHistory();
+  if (s.locked) delete s.locked;
+  else {
+    s.locked = true;
+    state.selectedIds = state.selectedIds.filter((x) => x !== id);
+  }
+  applyActiveChange({ run: false });
+}
+
+function toggleGroupHidden(gid) {
+  const shapes = getActiveShapes();
+  const members = shapes.filter((s) => s.groupId === gid);
+  if (members.length === 0) return;
+  const hide = !members.every((s) => s.hidden);
+  pushHistory();
+  for (const m of members) {
+    if (hide) {
+      m.hidden = true;
+      state.selectedIds = state.selectedIds.filter((x) => x !== m.id);
+    } else {
+      delete m.hidden;
+    }
+  }
+  applyActiveChange({ run: true });
+}
+
+function toggleGroupLocked(gid) {
+  const shapes = getActiveShapes();
+  const members = shapes.filter((s) => s.groupId === gid);
+  if (members.length === 0) return;
+  const lock = !members.every((s) => s.locked);
+  pushHistory();
+  for (const m of members) {
+    if (lock) {
+      m.locked = true;
+      state.selectedIds = state.selectedIds.filter((x) => x !== m.id);
+    } else {
+      delete m.locked;
+    }
+  }
+  applyActiveChange({ run: false });
+}
+
+function showAllShapes() {
+  const shapes = getActiveShapes();
+  if (!shapes.some((s) => s.hidden)) return;
+  pushHistory();
+  for (const s of shapes) delete s.hidden;
+  applyActiveChange({ run: true });
+}
+
+function unlockAllShapes() {
+  const shapes = getActiveShapes();
+  if (!shapes.some((s) => s.locked)) return;
+  pushHistory();
+  for (const s of shapes) delete s.locked;
+  applyActiveChange({ run: false });
+}
+
+function selectGroup(gid, { additive = false } = {}) {
+  const ids = getActiveShapes()
+    .filter((s) => s.groupId === gid && !s.hidden && !s.locked)
+    .map((s) => s.id);
+  if (ids.length === 0) return;
+  setTool('select');
+  if (additive) setSelection([...state.selectedIds, ...ids]);
+  else setSelection(ids);
+  syncStyleControlsFromSelection();
+  updateMeta();
+  renderOverlay();
+}
+
+function reorderGroup(gid, delta) {
+  const shapes = getActiveShapes();
+  const idxs = [];
+  for (let i = 0; i < shapes.length; i++) {
+    if (shapes[i].groupId === gid) idxs.push(i);
+  }
+  if (idxs.length === 0) return;
+  const first = idxs[0];
+  const last = idxs[idxs.length - 1];
+  if (delta > 0 && last >= shapes.length - 1) return;
+  if (delta < 0 && first <= 0) return;
+  pushHistory();
+  const members = shapes.splice(first, last - first + 1);
+  const insertAt = delta > 0 ? first + 1 : first - 1;
+  shapes.splice(insertAt, 0, ...members);
+  applyActiveChange({ run: true });
+}
+
+function groupSelected() {
+  const selected = getSelectedShapes();
+  if (selected.length < 2) return;
+  const shapes = getActiveShapes();
+  const idSet = new Set(selected.map((s) => s.id));
+  const gid = nextGroupId(shapes);
+  pushHistory();
+  // Make grouped items contiguous at the topmost selected index
+  let topIdx = -1;
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    if (idSet.has(shapes[i].id)) {
+      if (topIdx === -1) topIdx = i;
+    }
+  }
+  const members = shapes.filter((s) => idSet.has(s.id)).map((s) => ({ ...s, groupId: gid }));
+  const before = [];
+  const after = [];
+  for (let i = 0; i < shapes.length; i++) {
+    if (idSet.has(shapes[i].id)) continue;
+    if (i < topIdx) before.push(shapes[i]);
+    else after.push(shapes[i]);
+  }
+  setActiveShapes([...before, ...members, ...after]);
+  setSelection(members.map((m) => m.id));
+  applyActiveChange({ run: true });
+  showToast(`Grouped ${members.length} shapes`, 'synced', 1600);
+}
+
+function ungroupById(gid) {
+  const shapes = getActiveShapes();
+  if (!shapes.some((s) => s.groupId === gid)) return;
+  pushHistory();
+  for (const s of shapes) {
+    if (s.groupId === gid) delete s.groupId;
+  }
+  applyActiveChange({ run: true });
+  showToast('Ungrouped', 'synced', 1400);
+}
+
+function ungroupSelected() {
+  const gids = new Set(getSelectedShapes().map((s) => s.groupId).filter(Boolean));
+  if (gids.size === 0) return;
+  pushHistory();
+  for (const s of getActiveShapes()) {
+    if (s.groupId && gids.has(s.groupId)) delete s.groupId;
+  }
+  applyActiveChange({ run: true });
+  showToast('Ungrouped', 'synced', 1400);
+}
+
 function copySelected() {
   const selected = getSelectedShapes();
   if (selected.length === 0) return;
@@ -3038,16 +3516,11 @@ function pasteClipboard() {
   const offset = 24 * state.pasteCount;
   pushHistory();
   const shapes = getActiveShapes();
-  const newIds = [];
-  for (const srcShape of state.clipboard) {
-    const copy = cloneShape(translateShape(srcShape, offset, offset));
-    copy.id = nextShapeId();
-    shapes.push(copy);
-    newIds.push(copy.id);
-  }
-  setSelection(newIds);
+  const copies = cloneShapesWithNewIds(state.clipboard, shapes, offset, offset);
+  for (const copy of copies) shapes.push(copy);
+  setSelection(copies.map((c) => c.id));
   applyActiveChange({ run: true });
-  const n = newIds.length;
+  const n = copies.length;
   showToast(`Pasted ${n} ${n === 1 ? 'shape' : 'shapes'}`, 'synced', 1800);
 }
 
@@ -3056,15 +3529,9 @@ function duplicateSelected() {
   if (selected.length === 0) return;
   pushHistory();
   const shapes = getActiveShapes();
-  const newIds = [];
-  for (const shape of selected) {
-    const copy = { ...translateShape(shape, 24, 24), id: nextShapeId() };
-    if (copy.fill) copy.fill = [...copy.fill];
-    if (copy.stroke) copy.stroke = [...copy.stroke];
-    shapes.push(copy);
-    newIds.push(copy.id);
-  }
-  setSelection(newIds);
+  const copies = cloneShapesWithNewIds(selected, shapes, 24, 24);
+  for (const copy of copies) shapes.push(copy);
+  setSelection(copies.map((c) => c.id));
   applyActiveChange({ run: true });
 }
 
@@ -3081,6 +3548,10 @@ btnUndo.addEventListener('click', undo);
 btnRedo.addEventListener('click', redo);
 btnDuplicate.addEventListener('click', duplicateSelected);
 btnDelete.addEventListener('click', deleteSelected);
+if (btnGroup) btnGroup.addEventListener('click', groupSelected);
+if (btnUngroup) btnUngroup.addEventListener('click', ungroupSelected);
+if (btnShowAll) btnShowAll.addEventListener('click', showAllShapes);
+if (btnUnlockAll) btnUnlockAll.addEventListener('click', unlockAllShapes);
 inspDup.addEventListener('click', duplicateSelected);
 inspDel.addEventListener('click', deleteSelected);
 inspForward.addEventListener('click', () => reorderSelected(1));
@@ -3170,7 +3641,7 @@ window.addEventListener('keydown', (event) => {
     if (state.mode === 'model') {
       event.preventDefault();
       setTool('select');
-      setSelection(getActiveShapes().map((s) => s.id));
+      setSelection(getSelectableShapes(getActiveShapes()).map((s) => s.id));
       syncStyleControlsFromSelection();
       updateMeta();
       renderOverlay();
@@ -3190,6 +3661,15 @@ window.addEventListener('keydown', (event) => {
     if (state.clipboard.length > 0 && state.mode === 'model') {
       event.preventDefault();
       pasteClipboard();
+    }
+    return;
+  }
+
+  if (mod && event.key.toLowerCase() === 'g') {
+    if (state.mode === 'model' && state.selectedIds.length > 0) {
+      event.preventDefault();
+      if (event.shiftKey) ungroupSelected();
+      else groupSelected();
     }
     return;
   }
@@ -3316,6 +3796,9 @@ window.addEventListener('keydown', (event) => {
       break;
     case 'l':
       setTool('line');
+      break;
+    case 't':
+      setTool('text');
       break;
     case '[':
       if (state.tool === 'brush' && state.selectedIds.length === 0) {
@@ -3461,6 +3944,15 @@ inspectorCtrl = createInspectorController({
   pushHistory,
   applyActiveChange,
   reorderShape,
+  reorderGroup,
+  toggleShapeHidden,
+  toggleShapeLocked,
+  toggleGroupHidden,
+  toggleGroupLocked,
+  selectGroup,
+  ungroupById,
+  showAllShapes,
+  unlockAllShapes,
   deleteSelected,
   persistState,
   fitSketchFrame,

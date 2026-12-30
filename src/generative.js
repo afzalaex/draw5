@@ -49,10 +49,17 @@ function serializeColor(raw) {
 }
 
 function compactShape(s) {
+  if (s.hidden) return null;
+  const op = s.opacity != null && Number(s.opacity) < 100 ? Math.max(0, Math.min(1, Number(s.opacity) / 100)) : 1;
+  const mulAlpha = (c) => {
+    const ser = serializeColor(c);
+    if (!ser || op >= 1) return ser;
+    return [ser[0], ser[1], ser[2], roundNum(ser[3] * op, 0)];
+  };
   const base = {
     type: s.type,
-    fill: s.type === 'line' ? null : serializeColor(s.fill),
-    stroke: serializeColor(s.stroke),
+    fill: s.type === 'line' ? null : mulAlpha(s.fill),
+    stroke: mulAlpha(s.stroke),
     sw: roundNum(s.strokeWeight ?? 2, 1),
   };
   if (s.type === 'circle') {
@@ -90,11 +97,31 @@ function compactShape(s) {
     };
   }
   if (s.type === 'path') {
-    return {
+    const out = {
       ...base,
       closed: Boolean(s.closed),
       points: (s.points || []).map(([px, py]) => [roundNum(px, 1), roundNum(py, 1)]),
     };
+    if (s.contours?.length) {
+      out.contours = s.contours.map((c) => c.map(([px, py]) => [roundNum(px, 1), roundNum(py, 1)]));
+    }
+    return out;
+  }
+  if (s.type === 'text') {
+    const out = {
+      ...base,
+      text: String(s.text ?? 'TEXT'),
+      x: roundNum(s.x, 1),
+      y: roundNum(s.y, 1),
+      fontFamily: s.fontFamily || 'Inter',
+      fontSize: roundNum(Math.max(8, Number(s.fontSize) || 64), 1),
+      fontWeight: Number(s.fontWeight) >= 600 || s.fontWeight === 'bold' ? 700 : 400,
+      letterSpacing: roundNum(Number(s.letterSpacing) || 0, 1),
+      lineHeight: roundNum(Number(s.lineHeight) || 1.15, 2),
+      align: s.align || 'left',
+    };
+    if (Math.abs(Number(s.rotation) || 0) >= 0.05) out.rotation = roundNum(s.rotation, 1);
+    return out;
   }
   return null;
 }
@@ -196,7 +223,25 @@ function drawUnitCentered(item, cx, cy) {
     for (let i = 0; i < item.points.length; i++) {
       vertex(item.points[i][0] - cx, item.points[i][1] - cy);
     }
+    if (item.contours && item.contours.length) {
+      for (let ci = 0; ci < item.contours.length; ci++) {
+        const hole = item.contours[ci];
+        if (!hole || hole.length < 3) continue;
+        beginContour();
+        for (let hi = 0; hi < hole.length; hi++) {
+          vertex(hole[hi][0] - cx, hole[hi][1] - cy);
+        }
+        endContour();
+      }
+    }
     endShape(item.closed ? CLOSE : undefined);
+  } else if (item.type === "text") {
+    textFont(item.fontFamily || "Inter");
+    textSize(item.fontSize || 64);
+    textStyle(item.fontWeight >= 600 ? BOLD : NORMAL);
+    textLeading((item.fontSize || 64) * (item.lineHeight || 1.15));
+    textAlign(CENTER, CENTER);
+    text(item.text || "TEXT", 0, 0);
   }
 }
 

@@ -1,5 +1,33 @@
+import interRegularUrl from '@fontsource/inter/files/inter-latin-400-normal.woff?url';
+import interBoldUrl from '@fontsource/inter/files/inter-latin-700-normal.woff?url';
+
 function resolveP5ScriptUrl() {
   return new URL('./vendor/p5.min.js', window.location.href).href;
+}
+
+let fontDataPromise = null;
+function bufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function getInterFontDataUrls() {
+  if (!fontDataPromise) {
+    fontDataPromise = Promise.all([
+      fetch(interRegularUrl).then((r) => (r.ok ? r.arrayBuffer() : null)),
+      fetch(interBoldUrl).then((r) => (r.ok ? r.arrayBuffer() : null)),
+    ])
+      .then(([b400, b700]) => ({
+        inter400: b400 ? `data:font/woff;base64,${bufferToBase64(b400)}` : null,
+        inter700: b700 ? `data:font/woff;base64,${bufferToBase64(b700)}` : null,
+      }))
+      .catch(() => ({ inter400: null, inter700: null }));
+  }
+  return fontDataPromise;
 }
 
 function safeJsonForScript(value) {
@@ -106,6 +134,17 @@ function buildSharedHeadAndBridge(p5Url, runId) {
           try {
             window.__draw5Repaint();
           } catch (_) {}
+        } else if (data.type === 'load-fonts' && typeof FontFace === 'function') {
+          var loads = [];
+          if (data.inter400) {
+            loads.push(new FontFace('Inter', 'url(' + data.inter400 + ')', { weight: '400', style: 'normal' }).load().then(function (f) { document.fonts.add(f); }));
+          }
+          if (data.inter700) {
+            loads.push(new FontFace('Inter', 'url(' + data.inter700 + ')', { weight: '700', style: 'normal' }).load().then(function (f) { document.fonts.add(f); }));
+          }
+          Promise.all(loads).then(function () {
+            if (typeof window.__draw5Repaint === 'function') window.__draw5Repaint();
+          }).catch(function () {});
         }
       });
 
@@ -145,6 +184,42 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
         return true;
       }
 
+      function applyGradient(p, g, bx, by, bw, bh) {
+        var ctx = p.drawingContext;
+        if (!ctx || !g) return;
+        var w = Math.max(1, bw);
+        var h = Math.max(1, bh);
+        var cx = bx + w * 0.5;
+        var cy = by + h * 0.5;
+        var grad;
+        if (g.type === 'radial') {
+          grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.5);
+        } else {
+          var rad = ((Number(g.angle) || 0) * Math.PI) / 180;
+          var dx = Math.cos(rad);
+          var dy = Math.sin(rad);
+          var len = Math.abs(dx) * w * 0.5 + Math.abs(dy) * h * 0.5;
+          grad = ctx.createLinearGradient(cx - dx * len, cy - dy * len, cx + dx * len, cy + dy * len);
+        }
+        grad.addColorStop(0, g.from || '#e0475b');
+        grad.addColorStop(1, g.to || '#4da6ff');
+        p.fill(255);
+        ctx.fillStyle = grad;
+      }
+
+      function pathBounds(s) {
+        var pts = s.points || [];
+        var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (var k = 0; k < pts.length; k++) {
+          if (pts[k][0] < minX) minX = pts[k][0];
+          if (pts[k][1] < minY) minY = pts[k][1];
+          if (pts[k][0] > maxX) maxX = pts[k][0];
+          if (pts[k][1] > maxY) maxY = pts[k][1];
+        }
+        if (!isFinite(minX)) return { x: 0, y: 0, w: 1, h: 1 };
+        return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+      }
+
       function paint(p, model) {
         if (!model) return;
         var w = Math.max(1, Number(model.width) || 1000);
@@ -162,14 +237,22 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
         var shapes = model.shapes || [];
         for (var i = 0; i < shapes.length; i++) {
           var s = shapes[i];
+          if (s.hidden) continue;
+          var hasOp = s.opacity != null && s.opacity < 100;
+          if (hasOp) {
+            p.push();
+            p.drawingContext.globalAlpha *= Math.max(0, Math.min(1, s.opacity / 100));
+          }
           if (s.type === 'line') {
             p.noFill();
             applyColor(p, 'stroke', s.stroke || [255, 255, 255]);
             p.strokeWeight(s.strokeWeight != null ? s.strokeWeight : 2);
             p.line(s.x1, s.y1, s.x2, s.y2);
+            if (hasOp) p.pop();
             continue;
           }
-          if (s.fill) applyColor(p, 'fill', s.fill);
+          var hasGrad = Boolean(s.gradient && s.gradient.from && s.gradient.to);
+          if (s.fill || hasGrad) applyColor(p, 'fill', s.fill || [255, 255, 255]);
           else p.noFill();
 
           if (s.stroke) {
@@ -179,16 +262,20 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
             p.noStroke();
           }
 
-          if (s.type === 'circle') p.circle(s.x, s.y, s.d);
-          else if (s.type === 'ellipse') {
+          if (s.type === 'circle') {
+            if (hasGrad) applyGradient(p, s.gradient, s.x - s.d * 0.5, s.y - s.d * 0.5, s.d, s.d);
+            p.circle(s.x, s.y, s.d);
+          } else if (s.type === 'ellipse') {
             var eRot = Number(s.rotation) || 0;
             if (Math.abs(eRot) >= 0.05) {
               p.push();
               p.translate(s.x, s.y);
               p.rotate(p.radians(eRot));
+              if (hasGrad) applyGradient(p, s.gradient, -s.w * 0.5, -s.h * 0.5, s.w, s.h);
               p.ellipse(0, 0, s.w, s.h);
               p.pop();
             } else {
+              if (hasGrad) applyGradient(p, s.gradient, s.x - s.w * 0.5, s.y - s.h * 0.5, s.w, s.h);
               p.ellipse(s.x, s.y, s.w, s.h);
             }
           } else if (s.type === 'rect') {
@@ -197,9 +284,11 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
               p.push();
               p.translate(s.x + s.w * 0.5, s.y + s.h * 0.5);
               p.rotate(p.radians(rRot));
+              if (hasGrad) applyGradient(p, s.gradient, -s.w * 0.5, -s.h * 0.5, s.w, s.h);
               p.rect(-s.w * 0.5, -s.h * 0.5, s.w, s.h);
               p.pop();
             } else {
+              if (hasGrad) applyGradient(p, s.gradient, s.x, s.y, s.w, s.h);
               p.rect(s.x, s.y, s.w, s.h);
             }
           } else if (s.type === 'path') {
@@ -211,13 +300,71 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
               p.strokeWeight(Math.max(2, s.strokeWeight != null ? s.strokeWeight : 2));
               p.point(pts[0][0], pts[0][1]);
             } else if (pts.length >= 2) {
+              if (hasGrad) {
+                var pb = pathBounds(s);
+                applyGradient(p, s.gradient, pb.x, pb.y, pb.w, pb.h);
+              }
               p.beginShape();
               for (var j = 0; j < pts.length; j++) {
                 p.vertex(pts[j][0], pts[j][1]);
               }
+              if (s.contours && s.contours.length) {
+                for (var ci = 0; ci < s.contours.length; ci++) {
+                  var hole = s.contours[ci];
+                  if (!hole || hole.length < 3) continue;
+                  p.beginContour();
+                  for (var hi = 0; hi < hole.length; hi++) {
+                    p.vertex(hole[hi][0], hole[hi][1]);
+                  }
+                  p.endContour();
+                }
+              }
               p.endShape(s.closed ? p.CLOSE : undefined);
             }
+          } else if (s.type === 'text') {
+            var txt = String(s.text != null ? s.text : 'TEXT');
+            var fSize = Math.max(8, Number(s.fontSize) || 64);
+            var fWeight = Number(s.fontWeight) >= 600 || s.fontWeight === 'bold' ? p.BOLD : p.NORMAL;
+            var fFam = s.fontFamily || 'Inter';
+            var lHeight = Math.max(0.7, Number(s.lineHeight) || 1.15);
+            var lSpace = Number(s.letterSpacing) || 0;
+            var tAlign = s.align === 'center' ? p.CENTER : s.align === 'right' ? p.RIGHT : p.LEFT;
+            var tLines = txt.split('\\n');
+            p.push();
+            p.textFont(fFam);
+            p.textSize(fSize);
+            p.textStyle(fWeight);
+            p.textLeading(fSize * lHeight);
+            p.textAlign(tAlign, p.TOP);
+            if (p.drawingContext && 'letterSpacing' in p.drawingContext) {
+              p.drawingContext.letterSpacing = lSpace + 'px';
+            }
+            var maxTW = 16;
+            for (var li = 0; li < tLines.length; li++) {
+              var lw = p.textWidth(tLines[li] || ' ') + lSpace * Math.max(0, (tLines[li] || '').length - 1);
+              if (lw > maxTW) maxTW = lw;
+            }
+            var tH = Math.max(fSize * 0.9, tLines.length * fSize * lHeight);
+            var tLeft = s.align === 'center' ? s.x - maxTW * 0.5 : s.align === 'right' ? s.x - maxTW : s.x;
+            var tCx = tLeft + maxTW * 0.5;
+            var tCy = s.y + tH * 0.5;
+            var tRot = Number(s.rotation) || 0;
+            if (Math.abs(tRot) >= 0.05) {
+              p.translate(tCx, tCy);
+              p.rotate(p.radians(tRot));
+              if (hasGrad) applyGradient(p, s.gradient, -maxTW * 0.5, -tH * 0.5, maxTW, tH);
+              var drawX = s.align === 'center' ? 0 : s.align === 'right' ? maxTW * 0.5 : -maxTW * 0.5;
+              p.text(txt, drawX, -tH * 0.5);
+            } else {
+              if (hasGrad) applyGradient(p, s.gradient, tLeft, s.y, maxTW, tH);
+              p.text(txt, s.x, s.y);
+            }
+            if (p.drawingContext && 'letterSpacing' in p.drawingContext) {
+              p.drawingContext.letterSpacing = '0px';
+            }
+            p.pop();
           }
+          if (hasOp) p.pop();
         }
       }
 
@@ -441,6 +588,14 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
           );
         }
       }
+      const targetIframe = activeIframe;
+      getInterFontDataUrls().then((fonts) => {
+        if (!targetIframe?.contentWindow || (!fonts.inter400 && !fonts.inter700)) return;
+        targetIframe.contentWindow.postMessage(
+          { source: 'draw5-host', type: 'load-fonts', inter400: fonts.inter400, inter700: fonts.inter700 },
+          '*'
+        );
+      });
       onReady?.({ width: data.width, height: data.height });
     } else if (data.type === 'error') {
       if (sourceIframe === loadingIframe) {

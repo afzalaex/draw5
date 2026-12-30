@@ -2,10 +2,12 @@ import {
   formatCssColor,
   getCombinedBounds,
   getShapeBounds,
+  getTextLocalBox,
   hexToRgb,
   rotatePoint,
   roundNum,
 } from './model.js';
+import { buildContourPathD } from './svg.js';
 import { getTransformPivot, resolveKeyObject } from './tools.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -25,9 +27,42 @@ export function createOverlayRenderer({
   getActiveShapes,
   getSelectedShapes,
 }) {
+  let previewGradSeq = 1;
+  function makePreviewGradient(g) {
+    if (!g || !g.from || !g.to) return null;
+    const id = `d5-prev-grad-${previewGradSeq++}`;
+    let defs = overlayEl.querySelector('defs[data-preview-defs]');
+    if (!defs) {
+      defs = createSvgEl('defs', { 'data-preview-defs': '1' });
+      overlayEl.insertBefore(defs, overlayEl.firstChild);
+    }
+    const el =
+      g.type === 'radial'
+        ? createSvgEl('radialGradient', { id, cx: '50%', cy: '50%', r: '50%' })
+        : (() => {
+            const rad = ((Number(g.angle) || 0) * Math.PI) / 180;
+            return createSvgEl('linearGradient', {
+              id,
+              x1: `${roundNum(50 - Math.cos(rad) * 50, 1)}%`,
+              y1: `${roundNum(50 - Math.sin(rad) * 50, 1)}%`,
+              x2: `${roundNum(50 + Math.cos(rad) * 50, 1)}%`,
+              y2: `${roundNum(50 + Math.sin(rad) * 50, 1)}%`,
+            });
+          })();
+    el.appendChild(createSvgEl('stop', { offset: '0%', 'stop-color': g.from }));
+    el.appendChild(createSvgEl('stop', { offset: '100%', 'stop-color': g.to }));
+    defs.appendChild(el);
+    return id;
+  }
+
   function renderShapeToOverlay(shape, extraAttrs = {}) {
-    const fill = shape.type === 'line' ? 'none' : formatCssColor(shape.fill);
+    const gradId = shape.type !== 'line' ? makePreviewGradient(shape.gradient) : null;
+    const fill = shape.type === 'line' ? 'none' : gradId ? `url(#${gradId})` : formatCssColor(shape.fill);
     const stroke = formatCssColor(shape.stroke);
+    const shapeOp = shape.opacity != null && Number(shape.opacity) < 100 ? Math.max(0, Math.min(1, Number(shape.opacity) / 100)) : 1;
+    const extraOp = extraAttrs.opacity != null ? Number(extraAttrs.opacity) : 1;
+    const mergedOp = shapeOp * extraOp;
+    const opAttr = mergedOp < 0.999 ? { opacity: roundNum(mergedOp, 2) } : {};
     const base = {
       fill,
       stroke,
@@ -35,6 +70,7 @@ export function createOverlayRenderer({
       'stroke-linecap': 'round',
       'stroke-linejoin': 'round',
       ...extraAttrs,
+      ...opAttr,
     };
 
     switch (shape.type) {
@@ -75,8 +111,45 @@ export function createOverlayRenderer({
             ...extraAttrs,
           });
         }
+        if (shape.contours?.length) {
+          return createSvgEl('path', {
+            d: buildContourPathD(rawPts, shape.contours, Boolean(shape.closed)),
+            'fill-rule': 'evenodd',
+            ...base,
+          });
+        }
         const pts = rawPts.map(([x, y]) => `${x},${y}`).join(' ');
         return createSvgEl(shape.closed ? 'polygon' : 'polyline', { points: pts, ...base });
+      }
+      case 'text': {
+        const lb = getTextLocalBox(shape);
+        const fSize = Math.max(8, Number(shape.fontSize) || 64);
+        const fWeight = Number(shape.fontWeight) >= 600 || shape.fontWeight === 'bold' ? 700 : 400;
+        const anchor = shape.align === 'center' ? 'middle' : shape.align === 'right' ? 'end' : 'start';
+        const rot = Number(shape.rotation) || 0;
+        const tf = Math.abs(rot) >= 0.05 ? { transform: `rotate(${rot} ${lb.cx} ${lb.cy})` } : {};
+        const el = createSvgEl('text', {
+          x: shape.x,
+          y: shape.y,
+          'font-family': `${shape.fontFamily || 'Inter'}, sans-serif`,
+          'font-size': fSize,
+          'font-weight': fWeight,
+          'text-anchor': anchor,
+          'dominant-baseline': 'text-before-edge',
+          ...(Number(shape.letterSpacing) ? { 'letter-spacing': shape.letterSpacing } : {}),
+          ...tf,
+          ...base,
+        });
+        if (lb.lines.length <= 1) {
+          el.textContent = lb.lines[0] || '';
+        } else {
+          lb.lines.forEach((line, li) => {
+            const ts = createSvgEl('tspan', { x: shape.x, ...(li > 0 ? { dy: roundNum(lb.lh, 1) } : {}) });
+            ts.textContent = line;
+            el.appendChild(ts);
+          });
+        }
+        return el;
       }
       default:
         return null;
@@ -700,6 +773,20 @@ export function createOverlayRenderer({
         h: Math.max(12, shape.h + pad * 2),
         cx: shape.x,
         cy: shape.y,
+        rot: Number(shape.rotation) || 0,
+      });
+      return;
+    }
+
+    if (shape.type === 'text') {
+      const lb = getTextLocalBox(shape);
+      renderTransformBox({
+        x: lb.x - pad,
+        y: lb.y - pad,
+        w: Math.max(16, lb.w + pad * 2),
+        h: Math.max(16, lb.h + pad * 2),
+        cx: lb.cx,
+        cy: lb.cy,
         rot: Number(shape.rotation) || 0,
       });
       return;
