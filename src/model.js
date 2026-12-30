@@ -120,12 +120,39 @@ export function formatP5ColorArgs(color) {
   return a !== undefined ? `${r}, ${g}, ${b}, ${a}` : `${r}, ${g}, ${b}`;
 }
 
+export function getGradientStops(g) {
+  if (!g) return [];
+  if (Array.isArray(g.stops) && g.stops.length >= 2) {
+    return g.stops
+      .map((s) => ({ pos: Math.max(0, Math.min(1, Number(s.pos) || 0)), color: s.color || '#ffffff' }))
+      .sort((a, b) => a.pos - b.pos);
+  }
+  return [
+    { pos: 0, color: g.from || '#e0475b' },
+    { pos: 1, color: g.to || '#4da6ff' },
+  ];
+}
+
+export function formatCssGradient(g, overrideAngle) {
+  const stops = getGradientStops(g);
+  if (stops.length < 2) return '#e0475b';
+  const stopStr = stops.map((s) => `${s.color} ${Math.round(s.pos * 100)}%`).join(', ');
+  if (g.type === 'radial') return `radial-gradient(circle, ${stopStr})`;
+  const ang = overrideAngle != null ? overrideAngle : Number(g.angle) || 0;
+  return `linear-gradient(${roundNum(ang + 90, 0)}deg, ${stopStr})`;
+}
+
 export function cloneShape(shape) {
   return {
     ...shape,
     fill: shape.fill ? [...shape.fill] : null,
     stroke: shape.stroke ? [...shape.stroke] : null,
-    gradient: shape.gradient ? { ...shape.gradient } : undefined,
+    gradient: shape.gradient
+      ? {
+          ...shape.gradient,
+          stops: shape.gradient.stops ? shape.gradient.stops.map((st) => ({ ...st })) : undefined,
+        }
+      : undefined,
     points: shape.points ? shape.points.map(([x, y]) => [x, y]) : undefined,
     contours: shape.contours ? shape.contours.map((c) => c.map(([x, y]) => [x, y])) : undefined,
   };

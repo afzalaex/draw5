@@ -1,5 +1,6 @@
 import {
   formatP5ColorArgs,
+  getGradientStops,
   getTextLocalBox,
   hexToRgb,
   nextShapeId,
@@ -41,23 +42,21 @@ export function modelToP5(model) {
 
   if (needsGrad) {
     lines.push('');
-    lines.push('function fillLinearGrad(x, y, w, h, angleDeg, c1, c2) {');
+    lines.push('function fillLinearGrad(x, y, w, h, angleDeg, stops) {');
     lines.push('  const rad = radians(angleDeg);');
     lines.push('  const dx = cos(rad), dy = sin(rad);');
     lines.push('  const cx = x + w * 0.5, cy = y + h * 0.5;');
     lines.push('  const len = abs(dx) * w * 0.5 + abs(dy) * h * 0.5;');
     lines.push('  const grad = drawingContext.createLinearGradient(cx - dx * len, cy - dy * len, cx + dx * len, cy + dy * len);');
-    lines.push('  grad.addColorStop(0, c1);');
-    lines.push('  grad.addColorStop(1, c2);');
+    lines.push('  for (const [pos, col] of stops) grad.addColorStop(pos, col);');
     lines.push('  fill(255);');
     lines.push('  drawingContext.fillStyle = grad;');
     lines.push('}');
     lines.push('');
-    lines.push('function fillRadialGrad(x, y, w, h, c1, c2) {');
+    lines.push('function fillRadialGrad(x, y, w, h, stops) {');
     lines.push('  const cx = x + w * 0.5, cy = y + h * 0.5;');
     lines.push('  const grad = drawingContext.createRadialGradient(cx, cy, 0, cx, cy, max(w, h) * 0.5);');
-    lines.push('  grad.addColorStop(0, c1);');
-    lines.push('  grad.addColorStop(1, c2);');
+    lines.push('  for (const [pos, col] of stops) grad.addColorStop(pos, col);');
     lines.push('  fill(255);');
     lines.push('  drawingContext.fillStyle = grad;');
     lines.push('}');
@@ -179,11 +178,14 @@ function emitShape(shape) {
       `line(${roundNum(shape.x1)}, ${roundNum(shape.y1)}, ${roundNum(shape.x2)}, ${roundNum(shape.y2)});`
     );
   } else {
-    const hasGrad = Boolean(shape.gradient && shape.gradient.from && shape.gradient.to);
+    const hasGrad = Boolean(shape.gradient && (shape.gradient.stops?.length >= 2 || (shape.gradient.from && shape.gradient.to)));
+    const stopsLiteral = hasGrad
+      ? JSON.stringify(getGradientStops(shape.gradient).map((st) => [roundNum(st.pos, 2), st.color]))
+      : '[]';
     const gradCall = (bx, by, bw, bh) =>
       shape.gradient.type === 'radial'
-        ? `fillRadialGrad(${roundNum(bx)}, ${roundNum(by)}, ${roundNum(bw)}, ${roundNum(bh)}, ${JSON.stringify(shape.gradient.from)}, ${JSON.stringify(shape.gradient.to)});`
-        : `fillLinearGrad(${roundNum(bx)}, ${roundNum(by)}, ${roundNum(bw)}, ${roundNum(bh)}, ${roundNum(Number(shape.gradient.angle) || 0, 1)}, ${JSON.stringify(shape.gradient.from)}, ${JSON.stringify(shape.gradient.to)});`;
+        ? `fillRadialGrad(${roundNum(bx)}, ${roundNum(by)}, ${roundNum(bw)}, ${roundNum(bh)}, ${stopsLiteral});`
+        : `fillLinearGrad(${roundNum(bx)}, ${roundNum(by)}, ${roundNum(bw)}, ${roundNum(bh)}, ${roundNum(Number(shape.gradient.angle) || 0, 1)}, ${stopsLiteral});`;
 
     if (shape.fill && !hasGrad) {
       inner.push(`fill(${formatP5ColorArgs(shape.fill)});`);

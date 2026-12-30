@@ -8,8 +8,10 @@ import {
   ensureUniqueShapeIds,
   expandIdsWithGroups,
   formatCssColor,
+  formatCssGradient,
   getColorAlphaPercent,
   getCombinedBounds,
+  getGradientStops,
   getRotatedRectCorners,
   getSelectableShapes,
   getShapeBounds,
@@ -48,6 +50,11 @@ import {
   snapPenPoint,
 } from './tools.js';
 import { createOverlayRenderer } from './overlay.js';
+import {
+  CURATED_FONTS,
+  loadFontFaces,
+  previewGoogleFontInHost,
+} from './fonts.js';
 import {
   convertTextShapeToPaths,
   loadCustomOutlineFont,
@@ -254,15 +261,24 @@ const btnShowAll = document.getElementById('btn-show-all');
 const btnUnlockAll = document.getElementById('btn-unlock-all');
 const fillModeStrip = document.getElementById('fill-mode-strip');
 const fillModeBtns = fillModeStrip ? Array.from(fillModeStrip.querySelectorAll('[data-fill-mode]')) : [];
-const inspGradFrom = document.getElementById('insp-grad-from');
-const inspGradFromHex = document.getElementById('insp-grad-from-hex');
-const inspGradTo = document.getElementById('insp-grad-to');
-const inspGradToHex = document.getElementById('insp-grad-to-hex');
+const gradBarWrap = document.querySelector('.grad-bar-wrap');
+const gradStopsLayer = document.getElementById('grad-stops-layer');
+const inspGradStopColor = document.getElementById('insp-grad-stop-color');
+const inspGradStopHex = document.getElementById('insp-grad-stop-hex');
+const inspGradStopPos = document.getElementById('insp-grad-stop-pos');
+const btnGradRemoveStop = document.getElementById('btn-grad-remove-stop');
 const inspGradAngle = document.getElementById('insp-grad-angle');
 const inspGradAngleVal = document.getElementById('insp-grad-angle-val');
+const gradAnglePills = Array.from(document.querySelectorAll('[data-grad-angle]'));
 const btnGradSwap = document.getElementById('btn-grad-swap');
+const gradPresetsGrid = document.getElementById('grad-presets-grid');
 const inspTextContent = document.getElementById('insp-text-content');
-const inspTextFont = document.getElementById('insp-text-font');
+const btnFontPicker = document.getElementById('btn-font-picker');
+const fontPickerPanel = document.getElementById('font-picker-panel');
+const fontSearchInput = document.getElementById('font-search-input');
+const btnLoadGoogleFont = document.getElementById('btn-load-google-font');
+const fontCatBtns = Array.from(document.querySelectorAll('[data-font-cat]'));
+const fontListEl = document.getElementById('font-list');
 const inspTextWeight = document.getElementById('insp-text-weight');
 const inspTextSize = document.getElementById('insp-text-size');
 const inspTextSpacing = document.getElementById('insp-text-spacing');
@@ -473,6 +489,8 @@ const state = {
   brushCursor: null,
   altPressed: false,
   customOutlineFontName: '',
+  selectedGradStopIdx: 0,
+  fontFilterCat: 'all',
   fileLinks: {
     model: { handle: null, name: null, kind: null, savedContent: null },
     custom: { handle: null, name: null, kind: null, savedContent: null },
@@ -2873,6 +2891,72 @@ inspFillEnabled.addEventListener('change', () => {
   });
 });
 
+const GRADIENT_PRESETS = [
+  { name: 'Sunset', stops: [{ pos: 0, color: '#ff5f6d' }, { pos: 1, color: '#ffc371' }], angle: 0 },
+  { name: 'Cyber', stops: [{ pos: 0, color: '#f72585' }, { pos: 0.5, color: '#7209b7' }, { pos: 1, color: '#4cc9f0' }], angle: 45 },
+  { name: 'Acid', stops: [{ pos: 0, color: '#b8f2e6' }, { pos: 0.5, color: '#caffbf' }, { pos: 1, color: '#fdffb6' }], angle: 45 },
+  { name: 'Noir', stops: [{ pos: 0, color: '#f8f9fa' }, { pos: 0.5, color: '#495057' }, { pos: 1, color: '#0d0d0d' }], angle: 90 },
+  { name: 'Peach', stops: [{ pos: 0, color: '#ff9a9e' }, { pos: 1, color: '#fecfef' }], angle: 45 },
+  { name: 'Ocean', stops: [{ pos: 0, color: '#2193b0' }, { pos: 1, color: '#6dd5ed' }], angle: 90 },
+  { name: 'Flame', stops: [{ pos: 0, color: '#e0475b' }, { pos: 0.55, color: '#f59e0b' }, { pos: 1, color: '#fde047' }], angle: 0 },
+  { name: 'Vapor', stops: [{ pos: 0, color: '#a855f7' }, { pos: 0.5, color: '#ec4899' }, { pos: 1, color: '#38bdf8' }], angle: 135 },
+];
+
+function syncGradientFromStops(g, stops) {
+  const sorted = stops
+    .map((st) => ({ pos: Math.max(0, Math.min(1, roundNum(st.pos, 3))), color: st.color }))
+    .sort((a, b) => a.pos - b.pos);
+  return {
+    ...g,
+    stops: sorted,
+    from: sorted[0].color,
+    to: sorted[sorted.length - 1].color,
+  };
+}
+
+function interpolateStopColor(stops, pos) {
+  const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+  if (pos <= sorted[0].pos) return sorted[0].color;
+  if (pos >= sorted[sorted.length - 1].pos) return sorted[sorted.length - 1].color;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (pos >= a.pos && pos <= b.pos) {
+      const t = (pos - a.pos) / Math.max(0.001, b.pos - a.pos);
+      const ca = hexToRgb(a.color) || [224, 71, 91];
+      const cb = hexToRgb(b.color) || [77, 166, 255];
+      return rgbToHex([
+        Math.round(ca[0] + (cb[0] - ca[0]) * t),
+        Math.round(ca[1] + (cb[1] - ca[1]) * t),
+        Math.round(ca[2] + (cb[2] - ca[2]) * t),
+      ]);
+    }
+  }
+  return sorted[0].color;
+}
+
+if (gradPresetsGrid) {
+  gradPresetsGrid.innerHTML = '';
+  for (const preset of GRADIENT_PRESETS) {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'grad-preset-tile';
+    tile.title = `${preset.name} gradient`;
+    tile.setAttribute('aria-label', `${preset.name} gradient`);
+    tile.style.background = formatCssGradient({ type: 'linear', angle: preset.angle, stops: preset.stops });
+    tile.addEventListener('click', () => {
+      state.selectedGradStopIdx = 0;
+      mutateSelectedStyle((s) => {
+        if (s.type === 'line') return;
+        const type = s.gradient?.type || 'linear';
+        s.fill = hexToRgb(preset.stops[0].color) || [224, 71, 91];
+        s.gradient = syncGradientFromStops({ type, angle: preset.angle }, preset.stops.map((st) => ({ ...st })));
+      });
+    });
+    gradPresetsGrid.appendChild(tile);
+  }
+}
+
 for (const btn of fillModeBtns) {
   btn.addEventListener('click', () => {
     const mode = btn.dataset.fillMode;
@@ -2880,66 +2964,147 @@ for (const btn of fillModeBtns) {
       if (s.type === 'line') return;
       if (mode === 'solid') {
         if (s.gradient) {
-          s.fill = hexToRgb(s.gradient.from) || s.fill || hexToRgb(inspFillColor.value);
+          const st = getGradientStops(s.gradient);
+          s.fill = hexToRgb(st[0]?.color || s.gradient.from) || s.fill || hexToRgb(inspFillColor.value);
           delete s.gradient;
         }
       } else {
-        const baseFrom = s.gradient?.from || (s.fill ? rgbToHex(s.fill) : inspFillColor.value);
-        const baseTo = s.gradient?.to || (baseFrom.toLowerCase() === '#4da6ff' ? '#e0475b' : '#4da6ff');
-        s.fill = hexToRgb(baseFrom) || [224, 71, 91];
-        s.gradient = {
-          type: mode,
-          angle: s.gradient?.angle != null ? s.gradient.angle : 45,
-          from: baseFrom,
-          to: baseTo,
-        };
+        const baseStops = s.gradient
+          ? getGradientStops(s.gradient)
+          : (() => {
+              const from = s.fill ? rgbToHex(s.fill) : inspFillColor.value;
+              const to = from.toLowerCase() === '#4da6ff' ? '#e0475b' : '#4da6ff';
+              return [{ pos: 0, color: from }, { pos: 1, color: to }];
+            })();
+        s.fill = hexToRgb(baseStops[0].color) || [224, 71, 91];
+        s.gradient = syncGradientFromStops(
+          { type: mode, angle: s.gradient?.angle != null ? s.gradient.angle : 45 },
+          baseStops
+        );
       }
     });
   });
 }
 
-if (inspGradFrom) {
-  inspGradFrom.addEventListener('input', () => {
-    const hex = inspGradFrom.value;
-    if (inspGradFromHex) inspGradFromHex.value = hex;
+if (gradBarWrap && gradStopsLayer) {
+  let gradDrag = null;
+  const getBarPct = (clientX) => {
+    const rect = gradBarWrap.getBoundingClientRect();
+    return Math.max(0, Math.min(1, roundNum((clientX - rect.left) / Math.max(1, rect.width), 3)));
+  };
+
+  gradBarWrap.addEventListener('pointerdown', (e) => {
+    const selected = getSelectedShapes().find((s) => s.type !== 'line' && s.gradient);
+    if (!selected) return;
+    const handle = e.target.closest?.('.grad-stop-handle');
+    if (handle) {
+      e.preventDefault();
+      const idx = Number(handle.dataset.stopIndex);
+      state.selectedGradStopIdx = idx;
+      const origStops = getGradientStops(selected.gradient);
+      gradDrag = { pointerId: e.pointerId, moved: false, origStops, stopRef: origStops[idx] };
+      gradBarWrap.setPointerCapture(e.pointerId);
+      syncInspector();
+      return;
+    }
+    const stops = getGradientStops(selected.gradient);
+    if (stops.length >= 5) {
+      showToast('Max 5 gradient stops.', 'synced', 1500);
+      return;
+    }
+    const pos = getBarPct(e.clientX);
+    const color = interpolateStopColor(stops, pos);
+    const newStop = { pos, color };
+    const nextStops = [...stops, newStop].sort((a, b) => a.pos - b.pos);
+    state.selectedGradStopIdx = nextStops.indexOf(newStop);
     mutateSelectedStyle((s) => {
       if (s.type !== 'line' && s.gradient) {
-        s.gradient = { ...s.gradient, from: hex };
-        s.fill = hexToRgb(hex) || s.fill;
+        s.gradient = syncGradientFromStops(s.gradient, nextStops);
       }
+    });
+  });
+
+  gradBarWrap.addEventListener('pointermove', (e) => {
+    if (!gradDrag || gradDrag.pointerId !== e.pointerId) return;
+    const pos = getBarPct(e.clientX);
+    if (!gradDrag.moved) {
+      pushHistory();
+      gradDrag.moved = true;
+    }
+    gradDrag.stopRef.pos = pos;
+    const nextStops = [...gradDrag.origStops].sort((a, b) => a.pos - b.pos);
+    state.selectedGradStopIdx = nextStops.indexOf(gradDrag.stopRef);
+    const shapes = getActiveShapes();
+    const idSet = new Set(state.selectedIds);
+    for (const s of shapes) {
+      if (idSet.has(s.id) && s.type !== 'line' && s.gradient) {
+        s.gradient = syncGradientFromStops(s.gradient, nextStops.map((st) => ({ ...st })));
+        s.fill = hexToRgb(s.gradient.from) || s.fill;
+      }
+    }
+    applyActiveChange({ run: true });
+  });
+
+  const endGradDrag = (e) => {
+    if (!gradDrag || (e && gradDrag.pointerId !== e.pointerId)) return;
+    gradDrag = null;
+  };
+  gradBarWrap.addEventListener('pointerup', endGradDrag);
+  gradBarWrap.addEventListener('pointercancel', endGradDrag);
+}
+
+const updateSelectedStopColor = (hex, recordUndo) => {
+  mutateSelectedStyle((s) => {
+    if (s.type === 'line' || !s.gradient) return;
+    const stops = getGradientStops(s.gradient);
+    const idx = Math.max(0, Math.min(stops.length - 1, Number(state.selectedGradStopIdx) || 0));
+    stops[idx] = { ...stops[idx], color: hex };
+    s.gradient = syncGradientFromStops(s.gradient, stops);
+    s.fill = hexToRgb(s.gradient.from) || s.fill;
+  }, recordUndo);
+};
+
+if (inspGradStopColor) {
+  inspGradStopColor.addEventListener('input', () => {
+    const hex = inspGradStopColor.value;
+    if (inspGradStopHex) inspGradStopHex.value = hex;
+    updateSelectedStopColor(hex, false);
+  });
+}
+if (inspGradStopHex && inspGradStopColor) {
+  bindHexInput(inspGradStopHex, inspGradStopColor, (rgb, recordUndo) => {
+    updateSelectedStopColor(rgbToHex(rgb), recordUndo);
+  });
+}
+if (inspGradStopPos) {
+  inspGradStopPos.addEventListener('input', () => {
+    const val = Number(inspGradStopPos.value);
+    if (!Number.isFinite(val)) return;
+    const pos = Math.max(0, Math.min(1, roundNum(val / 100, 3)));
+    mutateSelectedStyle((s) => {
+      if (s.type === 'line' || !s.gradient) return;
+      const stops = getGradientStops(s.gradient);
+      const idx = Math.max(0, Math.min(stops.length - 1, Number(state.selectedGradStopIdx) || 0));
+      const target = { ...stops[idx], pos };
+      stops[idx] = target;
+      const sorted = stops.sort((a, b) => a.pos - b.pos);
+      state.selectedGradStopIdx = sorted.indexOf(target);
+      s.gradient = syncGradientFromStops(s.gradient, sorted);
     }, false);
   });
 }
-if (inspGradFromHex && inspGradFrom) {
-  bindHexInput(inspGradFromHex, inspGradFrom, (rgb, recordUndo) => {
-    const hex = rgbToHex(rgb);
+if (btnGradRemoveStop) {
+  btnGradRemoveStop.addEventListener('click', () => {
     mutateSelectedStyle((s) => {
-      if (s.type !== 'line' && s.gradient) {
-        s.gradient = { ...s.gradient, from: hex };
-        s.fill = rgb;
-      }
-    }, recordUndo);
-  });
-}
-if (inspGradTo) {
-  inspGradTo.addEventListener('input', () => {
-    const hex = inspGradTo.value;
-    if (inspGradToHex) inspGradToHex.value = hex;
-    mutateSelectedStyle((s) => {
-      if (s.type !== 'line' && s.gradient) {
-        s.gradient = { ...s.gradient, to: hex };
-      }
-    }, false);
-  });
-}
-if (inspGradToHex && inspGradTo) {
-  bindHexInput(inspGradToHex, inspGradTo, (rgb, recordUndo) => {
-    const hex = rgbToHex(rgb);
-    mutateSelectedStyle((s) => {
-      if (s.type !== 'line' && s.gradient) {
-        s.gradient = { ...s.gradient, to: hex };
-      }
-    }, recordUndo);
+      if (s.type === 'line' || !s.gradient) return;
+      const stops = getGradientStops(s.gradient);
+      if (stops.length <= 2) return;
+      const idx = Math.max(0, Math.min(stops.length - 1, Number(state.selectedGradStopIdx) || 0));
+      stops.splice(idx, 1);
+      state.selectedGradStopIdx = Math.max(0, idx - 1);
+      s.gradient = syncGradientFromStops(s.gradient, stops);
+      s.fill = hexToRgb(s.gradient.from) || s.fill;
+    });
   });
 }
 if (inspGradAngle) {
@@ -2953,14 +3118,133 @@ if (inspGradAngle) {
     }, false);
   });
 }
+for (const p of gradAnglePills) {
+  p.addEventListener('click', () => {
+    const ang = Number(p.dataset.gradAngle) || 0;
+    mutateSelectedStyle((s) => {
+      if (s.type !== 'line' && s.gradient) {
+        s.gradient = { ...s.gradient, angle: ang };
+      }
+    });
+  });
+}
 if (btnGradSwap) {
   btnGradSwap.addEventListener('click', () => {
     mutateSelectedStyle((s) => {
       if (s.type !== 'line' && s.gradient) {
-        s.gradient = { ...s.gradient, from: s.gradient.to, to: s.gradient.from };
+        const reversed = getGradientStops(s.gradient).map((st) => ({ ...st, pos: roundNum(1 - st.pos, 3) }));
+        s.gradient = syncGradientFromStops(s.gradient, reversed);
         s.fill = hexToRgb(s.gradient.from) || s.fill;
       }
     });
+  });
+}
+
+// ── Searchable Google Fonts Picker ───────────────────────────────
+async function applyTextFontFamily(family, { closePanel = true, announce = false } = {}) {
+  const clean = String(family || '').trim();
+  if (!clean) return;
+  const isRemote = !['Inter', 'Departure Mono', 'sans-serif', 'serif', 'monospace'].includes(clean);
+  if (isRemote) {
+    const faces = await loadFontFaces(clean);
+    if (faces.length === 0) {
+      showToast(`Font "${clean}" not found on Google Fonts.`, 'error', 2600);
+      return;
+    }
+    runner.ensureFont(clean);
+  } else {
+    await runner.ensureFont(clean);
+  }
+  mutateSelectedStyle((s) => {
+    if (s.type === 'text') s.fontFamily = clean;
+  });
+  if (closePanel && fontPickerPanel) {
+    fontPickerPanel.hidden = true;
+    btnFontPicker?.setAttribute('aria-expanded', 'false');
+  }
+  if (announce || isRemote) {
+    showToast(`Font set to ${clean}`, 'synced', 1800);
+  }
+}
+
+function renderFontPickerList() {
+  if (!fontListEl) return;
+  const q = (fontSearchInput?.value || '').trim().toLowerCase();
+  const cat = state.fontFilterCat || 'all';
+  const shape = getSelectedShape();
+  const activeFam = shape?.type === 'text' ? shape.fontFamily || 'Inter' : 'Inter';
+  const filtered = CURATED_FONTS.filter((f) => {
+    if (cat !== 'all' && f.category !== cat) return false;
+    if (q && !f.family.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  fontListEl.innerHTML = '';
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'layer-empty';
+    empty.textContent = q ? `Press Load to fetch "${fontSearchInput.value.trim()}" from Google Fonts.` : 'No matching fonts.';
+    fontListEl.appendChild(empty);
+    return;
+  }
+  // Preview first 24 visible fonts lazily in host document for real typeface chips
+  for (const f of filtered.slice(0, 24)) {
+    if (!f.local && !f.system) previewGoogleFontInHost(f.family);
+  }
+  for (const f of filtered) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `font-option-btn${f.family.toLowerCase() === activeFam.toLowerCase() ? ' active' : ''}`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(f.family.toLowerCase() === activeFam.toLowerCase()));
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = f.family;
+    nameSpan.style.fontFamily = f.system ? f.family : `"${f.family}", sans-serif`;
+    const tagSpan = document.createElement('span');
+    tagSpan.className = 'font-option-cat';
+    tagSpan.textContent = f.local ? 'local' : f.system ? 'sys' : f.category;
+    btn.append(nameSpan, tagSpan);
+    btn.addEventListener('click', () => {
+      applyTextFontFamily(f.family, { closePanel: true });
+    });
+    fontListEl.appendChild(btn);
+  }
+}
+
+if (btnFontPicker && fontPickerPanel) {
+  btnFontPicker.addEventListener('click', () => {
+    const nextOpen = fontPickerPanel.hidden;
+    fontPickerPanel.hidden = !nextOpen;
+    btnFontPicker.setAttribute('aria-expanded', String(nextOpen));
+    if (nextOpen) {
+      renderFontPickerList();
+      fontSearchInput?.focus();
+    }
+  });
+}
+if (fontSearchInput) {
+  fontSearchInput.addEventListener('input', renderFontPickerList);
+  fontSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const raw = fontSearchInput.value.trim();
+      if (!raw) return;
+      const exact = CURATED_FONTS.find((f) => f.family.toLowerCase() === raw.toLowerCase());
+      applyTextFontFamily(exact ? exact.family : raw, { closePanel: true, announce: true });
+    }
+  });
+}
+if (btnLoadGoogleFont && fontSearchInput) {
+  btnLoadGoogleFont.addEventListener('click', () => {
+    const raw = fontSearchInput.value.trim();
+    if (!raw) return;
+    applyTextFontFamily(raw, { closePanel: true, announce: true });
+  });
+}
+for (const btn of fontCatBtns) {
+  btn.addEventListener('click', () => {
+    state.fontFilterCat = btn.dataset.fontCat || 'all';
+    for (const b of fontCatBtns) b.classList.toggle('active', b === btn);
+    renderFontPickerList();
   });
 }
 
@@ -2969,13 +3253,6 @@ if (inspTextContent) {
     mutateSelectedStyle((s) => {
       if (s.type === 'text') s.text = inspTextContent.value;
     }, false);
-  });
-}
-if (inspTextFont) {
-  inspTextFont.addEventListener('change', () => {
-    mutateSelectedStyle((s) => {
-      if (s.type === 'text') s.fontFamily = inspTextFont.value;
-    });
   });
 }
 if (inspTextWeight) {
@@ -3047,7 +3324,9 @@ if (btnTextToShapes) {
       const shapes = getActiveShapes();
       const idx = shapes.findIndex((s) => s.id === selected.id);
       if (idx === -1) return;
-      const converted = await convertTextShapeToPaths(selected, shapes);
+      const result = await convertTextShapeToPaths(selected, shapes);
+      const converted = result.shapes || [];
+      const fontUsed = result.fontUsed || 'Inter';
       if (converted.length === 0) {
         showToast('No visible glyphs to convert.', 'error', 2400);
         return;
@@ -3056,11 +3335,18 @@ if (btnTextToShapes) {
       shapes.splice(idx, 1, ...converted);
       setSelection(converted.map((s) => s.id));
       applyActiveChange({ run: true });
+      const fallbackNote =
+        !state.customOutlineFontName &&
+        fontUsed === 'Inter' &&
+        selected.fontFamily &&
+        selected.fontFamily !== 'Inter'
+          ? ` using Inter (load .ttf/.otf for ${selected.fontFamily})`
+          : ` · ${fontUsed}`;
       const msg =
         converted.length > 1
-          ? `Converted to ${converted.length} shapes (grouped)`
-          : 'Converted text to editable path';
-      showToast(msg, 'synced', 2600);
+          ? `Converted to ${converted.length} shapes (grouped${fallbackNote})`
+          : `Converted text to path${fallbackNote}`;
+      showToast(msg, 'synced', 2800);
     } catch (err) {
       showToast(`Outline conversion failed: ${err.message || err}`, 'error', 3200);
     } finally {

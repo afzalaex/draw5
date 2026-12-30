@@ -1,33 +1,7 @@
-import interRegularUrl from '@fontsource/inter/files/inter-latin-400-normal.woff?url';
-import interBoldUrl from '@fontsource/inter/files/inter-latin-700-normal.woff?url';
+import { getAllLoadedFaces, isSystemFont, loadFontFaces } from './fonts.js';
 
 function resolveP5ScriptUrl() {
   return new URL('./vendor/p5.min.js', window.location.href).href;
-}
-
-let fontDataPromise = null;
-function bufferToBase64(buf) {
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function getInterFontDataUrls() {
-  if (!fontDataPromise) {
-    fontDataPromise = Promise.all([
-      fetch(interRegularUrl).then((r) => (r.ok ? r.arrayBuffer() : null)),
-      fetch(interBoldUrl).then((r) => (r.ok ? r.arrayBuffer() : null)),
-    ])
-      .then(([b400, b700]) => ({
-        inter400: b400 ? `data:font/woff;base64,${bufferToBase64(b400)}` : null,
-        inter700: b700 ? `data:font/woff;base64,${bufferToBase64(b700)}` : null,
-      }))
-      .catch(() => ({ inter400: null, inter700: null }));
-  }
-  return fontDataPromise;
 }
 
 function safeJsonForScript(value) {
@@ -135,16 +109,27 @@ function buildSharedHeadAndBridge(p5Url, runId) {
             window.__draw5Repaint();
           } catch (_) {}
         } else if (data.type === 'load-fonts' && typeof FontFace === 'function') {
+          var list = Array.isArray(data.faces) ? data.faces : [];
           var loads = [];
-          if (data.inter400) {
-            loads.push(new FontFace('Inter', 'url(' + data.inter400 + ')', { weight: '400', style: 'normal' }).load().then(function (f) { document.fonts.add(f); }));
+          window.__d5Fonts = window.__d5Fonts || {};
+          for (var fi = 0; fi < list.length; fi++) {
+            var spec = list[fi];
+            if (!spec || !spec.family || !spec.dataUrl) continue;
+            var fkey = spec.family + ':' + (spec.weight || '400') + ':' + (spec.style || 'normal');
+            if (window.__d5Fonts[fkey]) continue;
+            window.__d5Fonts[fkey] = true;
+            loads.push(
+              new FontFace(spec.family, 'url(' + spec.dataUrl + ')', {
+                weight: String(spec.weight || '400'),
+                style: spec.style || 'normal'
+              }).load().then(function (f) { document.fonts.add(f); }).catch(function () {})
+            );
           }
-          if (data.inter700) {
-            loads.push(new FontFace('Inter', 'url(' + data.inter700 + ')', { weight: '700', style: 'normal' }).load().then(function (f) { document.fonts.add(f); }));
+          if (loads.length > 0) {
+            Promise.all(loads).then(function () {
+              if (typeof window.__draw5Repaint === 'function') window.__draw5Repaint();
+            }).catch(function () {});
           }
-          Promise.all(loads).then(function () {
-            if (typeof window.__draw5Repaint === 'function') window.__draw5Repaint();
-          }).catch(function () {});
         }
       });
 
@@ -201,8 +186,15 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
           var len = Math.abs(dx) * w * 0.5 + Math.abs(dy) * h * 0.5;
           grad = ctx.createLinearGradient(cx - dx * len, cy - dy * len, cx + dx * len, cy + dy * len);
         }
-        grad.addColorStop(0, g.from || '#e0475b');
-        grad.addColorStop(1, g.to || '#4da6ff');
+        if (Array.isArray(g.stops) && g.stops.length >= 2) {
+          var sorted = g.stops.slice().sort(function (a, b) { return (Number(a.pos) || 0) - (Number(b.pos) || 0); });
+          for (var si = 0; si < sorted.length; si++) {
+            grad.addColorStop(Math.max(0, Math.min(1, Number(sorted[si].pos) || 0)), sorted[si].color || '#ffffff');
+          }
+        } else {
+          grad.addColorStop(0, g.from || '#e0475b');
+          grad.addColorStop(1, g.to || '#4da6ff');
+        }
         p.fill(255);
         ctx.fillStyle = grad;
       }
@@ -589,12 +581,13 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
         }
       }
       const targetIframe = activeIframe;
-      getInterFontDataUrls().then((fonts) => {
-        if (!targetIframe?.contentWindow || (!fonts.inter400 && !fonts.inter700)) return;
-        targetIframe.contentWindow.postMessage(
-          { source: 'draw5-host', type: 'load-fonts', inter400: fonts.inter400, inter700: fonts.inter700 },
-          '*'
-        );
+      getAllLoadedFaces().then((faces) => {
+        if (!targetIframe?.contentWindow || faces.length === 0) return;
+        targetIframe.contentWindow.postMessage({ source: 'draw5-host', type: 'load-fonts', faces }, '*');
+      });
+      loadFontFaces('Inter').then((faces) => {
+        if (!targetIframe?.contentWindow || faces.length === 0) return;
+        targetIframe.contentWindow.postMessage({ source: 'draw5-host', type: 'load-fonts', faces }, '*');
       });
       onReady?.({ width: data.width, height: data.height });
     } else if (data.type === 'error') {
@@ -649,7 +642,33 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     host.appendChild(iframe);
   }
 
+  function ensureFont(family) {
+    if (!family || isSystemFont(family)) return Promise.resolve([]);
+    return loadFontFaces(family).then((faces) => {
+      if (faces.length > 0 && activeIframe?.contentWindow) {
+        activeIframe.contentWindow.postMessage({ source: 'draw5-host', type: 'load-fonts', faces }, '*');
+      }
+      return faces;
+    });
+  }
+
   function renderModel(model) {
+    if (model?.shapes?.length) {
+      const fams = new Set();
+      for (const s of model.shapes) {
+        if (s?.type === 'text' && s.fontFamily && !isSystemFont(s.fontFamily)) {
+          fams.add(s.fontFamily);
+        }
+      }
+      if (fams.size > 0) {
+        Promise.all(Array.from(fams).map((f) => loadFontFaces(f))).then((groups) => {
+          const faces = groups.flat();
+          if (faces.length > 0 && activeIframe?.contentWindow) {
+            activeIframe.contentWindow.postMessage({ source: 'draw5-host', type: 'load-fonts', faces }, '*');
+          }
+        });
+      }
+    }
     if (loadingIframe && loadingKind === 'model') {
       pendingModel = model;
       return;
@@ -724,5 +743,5 @@ export function createSketchRunner({ host, onReady, onError, onConsole }) {
     pendingModel = null;
   }
 
-  return { run, renderModel, repaint, exportPng, destroy };
+  return { run, renderModel, repaint, ensureFont, exportPng, destroy };
 }

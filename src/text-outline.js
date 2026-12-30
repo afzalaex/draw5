@@ -34,15 +34,41 @@ export function clearCustomOutlineFont() {
 
 async function getBuiltInFont(weight) {
   const key = Number(weight) >= 600 || weight === 'bold' ? '700' : '400';
-  if (fontCache.has(key)) return fontCache.get(key);
+  if (fontCache.has(`inter:${key}`)) return fontCache.get(`inter:${key}`);
   const opentype = await getOpentype();
   const url = key === '700' ? interBoldUrl : interRegularUrl;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Could not load built-in font (${res.status}).`);
   const buf = await res.arrayBuffer();
   const font = opentype.parse(buf);
-  fontCache.set(key, font);
+  fontCache.set(`inter:${key}`, font);
   return font;
+}
+
+async function getFontsourceOutlineFont(family, weight) {
+  const clean = String(family || '').trim().toLowerCase();
+  if (!clean || clean === 'inter' || ['sans-serif', 'serif', 'monospace', 'cursive'].includes(clean)) {
+    return null;
+  }
+  const slug = clean.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const w = Number(weight) >= 600 || weight === 'bold' ? '700' : '400';
+  const cacheKey = `${slug}:${w}`;
+  if (fontCache.has(cacheKey)) return fontCache.get(cacheKey);
+  const opentype = await getOpentype();
+  const tryWeights = w === '700' ? ['700', '400'] : ['400'];
+  for (const tw of tryWeights) {
+    try {
+      const url = `https://cdn.jsdelivr.net/fontsource/fonts/${slug}@latest/latin-${tw}-normal.woff`;
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const buf = await res.arrayBuffer();
+      const font = opentype.parse(buf);
+      fontCache.set(cacheKey, font);
+      return font;
+    } catch (_) {}
+  }
+  fontCache.set(cacheKey, null);
+  return null;
 }
 
 function signedArea(pts) {
@@ -209,7 +235,18 @@ function classifyRingsIntoShapes(rings) {
  * per glyph with proper holes), grouped cleanly under a new `groupId` if > 1 piece.
  */
 export async function convertTextShapeToPaths(textShape, existingShapes = []) {
-  const font = customFont || (await getBuiltInFont(textShape.fontWeight));
+  let font = customFont;
+  let fontUsed = customFontName || '';
+  if (!font) {
+    const remote = await getFontsourceOutlineFont(textShape.fontFamily, textShape.fontWeight);
+    if (remote) {
+      font = remote;
+      fontUsed = textShape.fontFamily;
+    } else {
+      font = await getBuiltInFont(textShape.fontWeight);
+      fontUsed = 'Inter';
+    }
+  }
   const lb = getTextLocalBox(textShape);
   const fSize = Math.max(8, Number(textShape.fontSize) || 64);
   const lSpace = Number(textShape.letterSpacing) || 0;
@@ -271,5 +308,5 @@ export async function convertTextShapeToPaths(textShape, existingShapes = []) {
     for (const s of builtShapes) s.groupId = gid;
   }
 
-  return builtShapes;
+  return { shapes: builtShapes, fontUsed };
 }

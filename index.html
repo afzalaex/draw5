@@ -579,34 +579,50 @@
 
                   <div id="inspector-text-block" class="inspector-text-block" hidden>
                     <textarea id="insp-text-content" class="text-content-input" rows="2" placeholder="Type text..." aria-label="Text content"></textarea>
+                    <div class="font-picker-wrap">
+                      <button type="button" id="btn-font-picker" class="font-picker-btn" aria-expanded="false" aria-controls="font-picker-panel" title="Pick a Google Font or type any font name">
+                        <span id="font-picker-label">Inter</span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="m6 9 6 6 6-6" />
+                        </svg>
+                      </button>
+                      <div id="font-picker-panel" class="font-picker-panel" hidden>
+                        <div class="font-search-row">
+                          <input type="text" id="font-search-input" class="font-search-input" placeholder="Search or Google Font..." spellcheck="false" autocomplete="off" aria-label="Search or load Google Font" />
+                          <button type="button" id="btn-load-google-font" class="mini-toggle" title="Load typed Google Font name">Load</button>
+                        </div>
+                        <div id="font-cat-strip" class="font-cat-strip" role="group" aria-label="Font categories">
+                          <button type="button" class="font-cat-btn active" data-font-cat="all">All</button>
+                          <button type="button" class="font-cat-btn" data-font-cat="display">Display</button>
+                          <button type="button" class="font-cat-btn" data-font-cat="sans">Sans</button>
+                          <button type="button" class="font-cat-btn" data-font-cat="serif">Serif</button>
+                          <button type="button" class="font-cat-btn" data-font-cat="mono">Mono</button>
+                        </div>
+                        <div id="font-list" class="font-list" role="listbox" aria-label="Available fonts"></div>
+                      </div>
+                    </div>
                     <div class="field-grid-2">
-                      <select id="insp-text-font" class="mini-select" aria-label="Font family">
-                        <option value="Inter">Inter</option>
-                        <option value="Departure Mono">Departure Mono</option>
-                        <option value="sans-serif">Sans-serif</option>
-                        <option value="serif">Serif</option>
-                        <option value="monospace">Monospace</option>
-                      </select>
                       <select id="insp-text-weight" class="mini-select" aria-label="Font weight">
                         <option value="400">Regular</option>
                         <option value="700">Bold</option>
                       </select>
-                    </div>
-                    <div class="field-grid-2">
                       <label class="num-field" title="Font size (px)">
                         <span>Sz</span>
                         <input type="number" id="insp-text-size" min="8" max="600" step="1" value="72" aria-label="Font size" />
                       </label>
+                    </div>
+                    <div class="field-grid-2">
                       <label class="num-field" title="Letter spacing (px)">
                         <span>Tr</span>
                         <input type="number" id="insp-text-spacing" step="0.5" value="0" aria-label="Letter spacing" />
                       </label>
-                    </div>
-                    <div class="inspector-row">
-                      <label class="num-field" style="flex:1" title="Line height multiplier">
+                      <label class="num-field" title="Line height multiplier">
                         <span>Lh</span>
                         <input type="number" id="insp-text-leading" min="0.7" max="3" step="0.05" value="1.15" aria-label="Line height" />
                       </label>
+                    </div>
+                    <div class="inspector-row">
+                      <span class="inspector-sublabel">Align</span>
                       <div class="text-align-strip" role="group" aria-label="Text alignment">
                         <button type="button" class="align-btn text-align-btn" data-text-align="left" title="Align text left" aria-label="Align text left">L</button>
                         <button type="button" class="align-btn text-align-btn" data-text-align="center" title="Align text center" aria-label="Align text center">C</button>
@@ -648,26 +664,38 @@
                       </div>
                     </div>
                     <div id="insp-grad-controls" class="grad-controls" hidden>
-                      <div class="inspector-row">
-                        <span class="inspector-sublabel">From</span>
-                        <div class="color-readout">
-                          <input type="color" id="insp-grad-from" value="#e0475b" aria-label="Gradient start color" />
-                          <input type="text" id="insp-grad-from-hex" class="hex-input" value="#e0475b" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Gradient start hex" />
+                      <div class="grad-bar-wrap" title="Click bar to add a stop · Drag stops to reposition">
+                        <div id="grad-bar-track" class="grad-bar-track"></div>
+                        <div id="grad-stops-layer" class="grad-stops-layer"></div>
+                      </div>
+                      <div class="grad-stop-editor">
+                        <input type="color" id="insp-grad-stop-color" value="#e0475b" aria-label="Selected stop color" />
+                        <input type="text" id="insp-grad-stop-hex" class="hex-input" value="#e0475b" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Selected stop hex" />
+                        <label class="grad-pos-field" title="Stop position (%)">
+                          <input type="number" id="insp-grad-stop-pos" min="0" max="100" step="1" value="0" aria-label="Stop position percent" />
+                          <span>%</span>
+                        </label>
+                        <button type="button" id="btn-grad-remove-stop" class="layer-act-btn grad-rm-btn" title="Remove selected stop" aria-label="Remove stop" hidden>×</button>
+                      </div>
+                      <div id="insp-grad-angle-row" class="grad-angle-block">
+                        <div class="opacity-row">
+                          <span>Angle</span>
+                          <input type="range" id="insp-grad-angle" min="0" max="360" step="1" value="45" aria-label="Linear gradient angle" />
+                          <span id="insp-grad-angle-val" class="mono-val">45°</span>
+                        </div>
+                        <div class="grad-angle-pills">
+                          <button type="button" class="grad-pill-btn" data-grad-angle="0">0°</button>
+                          <button type="button" class="grad-pill-btn" data-grad-angle="45">45°</button>
+                          <button type="button" class="grad-pill-btn" data-grad-angle="90">90°</button>
+                          <button type="button" class="grad-pill-btn" data-grad-angle="135">135°</button>
+                          <button type="button" class="grad-pill-btn" data-grad-angle="180">180°</button>
+                          <button type="button" id="btn-grad-swap" class="grad-pill-btn grad-swap-btn" title="Reverse gradient stops" aria-label="Reverse gradient stops">⇄</button>
                         </div>
                       </div>
-                      <div class="inspector-row">
-                        <span class="inspector-sublabel">To</span>
-                        <div class="color-readout">
-                          <input type="color" id="insp-grad-to" value="#4da6ff" aria-label="Gradient end color" />
-                          <input type="text" id="insp-grad-to-hex" class="hex-input" value="#4da6ff" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Gradient end hex" />
-                        </div>
+                      <div class="grad-presets-block">
+                        <span class="inspector-sublabel">Presets</span>
+                        <div id="grad-presets-grid" class="grad-presets-grid" role="group" aria-label="Gradient presets"></div>
                       </div>
-                      <div id="insp-grad-angle-row" class="opacity-row">
-                        <span>Angle</span>
-                        <input type="range" id="insp-grad-angle" min="0" max="360" step="1" value="45" aria-label="Linear gradient angle" />
-                        <span id="insp-grad-angle-val" class="mono-val">45°</span>
-                      </div>
-                      <button type="button" id="btn-grad-swap" class="insp-btn">Swap colors</button>
                     </div>
                   </div>
 

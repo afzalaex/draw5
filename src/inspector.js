@@ -1,7 +1,9 @@
 import {
   formatCssColor,
+  formatCssGradient,
   getColorAlphaPercent,
   getCombinedBounds,
+  getGradientStops,
   getShapeBounds,
   getShapeLabel,
   hexToRgb,
@@ -141,16 +143,19 @@ export function createInspectorController({
   const fillModeBtns = fillModeStrip ? Array.from(fillModeStrip.querySelectorAll('[data-fill-mode]')) : [];
   const inspSolidFillControls = document.getElementById('insp-solid-fill-controls');
   const inspGradControls = document.getElementById('insp-grad-controls');
-  const inspGradFrom = document.getElementById('insp-grad-from');
-  const inspGradFromHex = document.getElementById('insp-grad-from-hex');
-  const inspGradTo = document.getElementById('insp-grad-to');
-  const inspGradToHex = document.getElementById('insp-grad-to-hex');
+  const gradBarTrack = document.getElementById('grad-bar-track');
+  const gradStopsLayer = document.getElementById('grad-stops-layer');
+  const inspGradStopColor = document.getElementById('insp-grad-stop-color');
+  const inspGradStopHex = document.getElementById('insp-grad-stop-hex');
+  const inspGradStopPos = document.getElementById('insp-grad-stop-pos');
+  const btnGradRemoveStop = document.getElementById('btn-grad-remove-stop');
   const inspGradAngleRow = document.getElementById('insp-grad-angle-row');
   const inspGradAngle = document.getElementById('insp-grad-angle');
   const inspGradAngleVal = document.getElementById('insp-grad-angle-val');
+  const gradAnglePills = Array.from(document.querySelectorAll('[data-grad-angle]'));
   const inspectorTextBlock = document.getElementById('inspector-text-block');
   const inspTextContent = document.getElementById('insp-text-content');
-  const inspTextFont = document.getElementById('insp-text-font');
+  const fontPickerLabel = document.getElementById('font-picker-label');
   const inspTextWeight = document.getElementById('insp-text-weight');
   const inspTextSize = document.getElementById('insp-text-size');
   const inspTextSpacing = document.getElementById('insp-text-spacing');
@@ -550,11 +555,8 @@ export function createInspectorController({
 
     const swatch = document.createElement('span');
     swatch.className = 'layer-swatch';
-    if (shape.gradient?.from && shape.gradient?.to) {
-      swatch.style.background =
-        shape.gradient.type === 'radial'
-          ? `radial-gradient(circle, ${shape.gradient.from}, ${shape.gradient.to})`
-          : `linear-gradient(${Number(shape.gradient.angle) || 0}deg, ${shape.gradient.from}, ${shape.gradient.to})`;
+    if (shape.gradient && (shape.gradient.stops?.length >= 2 || (shape.gradient.from && shape.gradient.to))) {
+      swatch.style.background = formatCssGradient(shape.gradient);
     } else {
       const previewColor = shape.fill || shape.stroke;
       swatch.style.background = previewColor ? formatCssColor(previewColor) : 'transparent';
@@ -888,7 +890,11 @@ export function createInspectorController({
             if (inspTextContent && document.activeElement !== inspTextContent) {
               inspTextContent.value = String(shape.text ?? '');
             }
-            if (inspTextFont) inspTextFont.value = shape.fontFamily || 'Inter';
+            if (fontPickerLabel) {
+              const fam = shape.fontFamily || 'Inter';
+              fontPickerLabel.textContent = fam;
+              fontPickerLabel.style.fontFamily = `"${fam}", sans-serif`;
+            }
             if (inspTextWeight) inspTextWeight.value = String(Number(shape.fontWeight) >= 600 || shape.fontWeight === 'bold' ? 700 : 400);
             if (inspTextSize && document.activeElement !== inspTextSize) inspTextSize.value = String(roundNum(Number(shape.fontSize) || 64, 0));
             if (inspTextSpacing && document.activeElement !== inspTextSpacing) inspTextSpacing.value = String(roundNum(Number(shape.letterSpacing) || 0, 1));
@@ -999,16 +1005,40 @@ export function createInspectorController({
           inspFillAlpha.disabled = !fillable.fill;
           inspFillAlphaVal.textContent = `${fa}%`;
         } else if (fillable.gradient) {
-          const fromHex = fillable.gradient.from || '#e0475b';
-          const toHex = fillable.gradient.to || '#4da6ff';
-          if (inspGradFrom) inspGradFrom.value = fromHex;
-          if (inspGradFromHex && document.activeElement !== inspGradFromHex) inspGradFromHex.value = fromHex;
-          if (inspGradTo) inspGradTo.value = toHex;
-          if (inspGradToHex && document.activeElement !== inspGradToHex) inspGradToHex.value = toHex;
+          const stops = getGradientStops(fillable.gradient);
+          const selIdx = Math.max(0, Math.min(stops.length - 1, Number(state.selectedGradStopIdx) || 0));
+          state.selectedGradStopIdx = selIdx;
+          if (gradBarTrack) {
+            gradBarTrack.style.background = formatCssGradient({ ...fillable.gradient, type: 'linear', angle: 0 });
+          }
+          if (gradStopsLayer) {
+            gradStopsLayer.innerHTML = '';
+            stops.forEach((st, idx) => {
+              const handle = document.createElement('button');
+              handle.type = 'button';
+              handle.className = `grad-stop-handle${idx === selIdx ? ' active' : ''}`;
+              handle.style.left = `${roundNum(st.pos * 100, 1)}%`;
+              handle.style.background = st.color;
+              handle.dataset.stopIndex = String(idx);
+              handle.title = `${st.color} at ${Math.round(st.pos * 100)}%`;
+              handle.setAttribute('aria-label', `Gradient stop ${idx + 1} at ${Math.round(st.pos * 100)}%`);
+              gradStopsLayer.appendChild(handle);
+            });
+          }
+          const curStop = stops[selIdx];
+          if (curStop) {
+            if (inspGradStopColor) inspGradStopColor.value = curStop.color;
+            if (inspGradStopHex && document.activeElement !== inspGradStopHex) inspGradStopHex.value = curStop.color;
+            if (inspGradStopPos && document.activeElement !== inspGradStopPos) inspGradStopPos.value = String(Math.round(curStop.pos * 100));
+          }
+          if (btnGradRemoveStop) btnGradRemoveStop.hidden = stops.length <= 2;
           if (inspGradAngleRow) inspGradAngleRow.hidden = mode !== 'linear';
-          const ang = roundNum(Number(fillable.gradient.angle) || 0, 0);
-          if (inspGradAngle) inspGradAngle.value = String(((ang % 360) + 360) % 360);
-          if (inspGradAngleVal) inspGradAngleVal.textContent = `${((ang % 360) + 360) % 360}°`;
+          const ang = ((roundNum(Number(fillable.gradient.angle) || 0, 0) % 360) + 360) % 360;
+          if (inspGradAngle) inspGradAngle.value = String(ang);
+          if (inspGradAngleVal) inspGradAngleVal.textContent = `${ang}°`;
+          for (const p of gradAnglePills) {
+            p.classList.toggle('active', Number(p.dataset.gradAngle) === ang);
+          }
         }
       }
 

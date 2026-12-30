@@ -1,6 +1,7 @@
 import {
   formatCssColor,
   getCombinedBounds,
+  getGradientStops,
   getShapeBounds,
   getTextLocalBox,
   hexToRgb,
@@ -29,7 +30,9 @@ export function createOverlayRenderer({
 }) {
   let previewGradSeq = 1;
   function makePreviewGradient(g) {
-    if (!g || !g.from || !g.to) return null;
+    if (!g) return null;
+    const stops = getGradientStops(g);
+    if (stops.length < 2) return null;
     const id = `d5-prev-grad-${previewGradSeq++}`;
     let defs = overlayEl.querySelector('defs[data-preview-defs]');
     if (!defs) {
@@ -49,8 +52,9 @@ export function createOverlayRenderer({
               y2: `${roundNum(50 + Math.sin(rad) * 50, 1)}%`,
             });
           })();
-    el.appendChild(createSvgEl('stop', { offset: '0%', 'stop-color': g.from }));
-    el.appendChild(createSvgEl('stop', { offset: '100%', 'stop-color': g.to }));
+    for (const st of stops) {
+      el.appendChild(createSvgEl('stop', { offset: `${roundNum(st.pos * 100, 1)}%`, 'stop-color': st.color }));
+    }
     defs.appendChild(el);
     return id;
   }

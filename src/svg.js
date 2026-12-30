@@ -1,5 +1,6 @@
 import {
   clampByte,
+  getGradientStops,
   getTextLocalBox,
   hexToRgb,
   nextShapeId,
@@ -7,6 +8,7 @@ import {
   rgbToHex,
   roundNum,
 } from './model.js';
+import { getGoogleFontsImportForModel } from './fonts.js';
 
 function escapeXml(str) {
   return String(str)
@@ -51,18 +53,22 @@ export function modelToSVG(model) {
   ];
 
   const defs = [];
+  const gFontUrl = getGoogleFontsImportForModel(model.shapes);
+  if (gFontUrl) {
+    defs.push(`    <style>@import url('${escapeXml(gFontUrl)}');</style>`);
+  }
   let gradSeq = 1;
   const bodyLines = [];
   const registerGradient = (g) => {
-    if (!g || !g.from || !g.to) return null;
+    if (!g) return null;
+    const stops = getGradientStops(g);
+    if (stops.length < 2) return null;
     const id = `grad-${gradSeq++}`;
+    const stopLines = stops.map(
+      (st) => `      <stop offset="${roundNum(st.pos * 100, 1)}%" stop-color="${escapeXml(st.color)}" />`
+    );
     if (g.type === 'radial') {
-      defs.push(
-        `    <radialGradient id="${id}" cx="50%" cy="50%" r="50%">`,
-        `      <stop offset="0%" stop-color="${escapeXml(g.from)}" />`,
-        `      <stop offset="100%" stop-color="${escapeXml(g.to)}" />`,
-        `    </radialGradient>`
-      );
+      defs.push(`    <radialGradient id="${id}" cx="50%" cy="50%" r="50%">`, ...stopLines, `    </radialGradient>`);
     } else {
       const rad = ((Number(g.angle) || 0) * Math.PI) / 180;
       const x1 = roundNum(50 - Math.cos(rad) * 50, 1);
@@ -71,8 +77,7 @@ export function modelToSVG(model) {
       const y2 = roundNum(50 + Math.sin(rad) * 50, 1);
       defs.push(
         `    <linearGradient id="${id}" x1="${x1}%" y1="${y1}%" x2="${x2}%" y2="${y2}%">`,
-        `      <stop offset="0%" stop-color="${escapeXml(g.from)}" />`,
-        `      <stop offset="100%" stop-color="${escapeXml(g.to)}" />`,
+        ...stopLines,
         `    </linearGradient>`
       );
     }
@@ -415,17 +420,28 @@ export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
     if (!id) continue;
     const stops = Array.from(gEl.querySelectorAll('stop'));
     if (stops.length < 2) continue;
-    const from = stops[0].getAttribute('stop-color') || '#e0475b';
-    const to = stops[stops.length - 1].getAttribute('stop-color') || '#4da6ff';
+    const parsedStops = stops.map((st, si) => {
+      const rawOff = st.getAttribute('offset');
+      let pos = si / Math.max(1, stops.length - 1);
+      if (rawOff != null && rawOff !== '') {
+        pos = rawOff.trim().endsWith('%') ? parseFloat(rawOff) / 100 : parseFloat(rawOff);
+      }
+      return {
+        pos: Number.isFinite(pos) ? Math.max(0, Math.min(1, roundNum(pos, 3))) : 0,
+        color: st.getAttribute('stop-color') || '#ffffff',
+      };
+    });
+    const from = parsedStops[0].color;
+    const to = parsedStops[parsedStops.length - 1].color;
     if (gEl.tagName.toLowerCase() === 'radialgradient') {
-      gradMap.set(id, { type: 'radial', angle: 0, from, to });
+      gradMap.set(id, { type: 'radial', angle: 0, from, to, stops: parsedStops });
     } else {
       const x1 = parseFloat(gEl.getAttribute('x1') || '0');
       const y1 = parseFloat(gEl.getAttribute('y1') || '50');
       const x2 = parseFloat(gEl.getAttribute('x2') || '100');
       const y2 = parseFloat(gEl.getAttribute('y2') || '50');
       const angle = roundNum((Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI, 0);
-      gradMap.set(id, { type: 'linear', angle, from, to });
+      gradMap.set(id, { type: 'linear', angle, from, to, stops: parsedStops });
     }
   }
 
