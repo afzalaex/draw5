@@ -438,6 +438,7 @@ const state = {
     brushSize: 18,
   },
   brushCursor: null,
+  altPressed: false,
   fileLinks: {
     model: { handle: null, name: null, kind: null, savedContent: null },
     custom: { handle: null, name: null, kind: null, savedContent: null },
@@ -612,15 +613,70 @@ function setSyncStatus() {
   fitSketchFrame();
 }
 
-function updateOverlayClass() {
-  overlayEl.classList.remove('mode-select', 'mode-grab', 'mode-grabbing', 'mode-interact', 'mode-locked');
+let lastOverlayHover = { over: false, onHandle: false, onShape: false, guideId: null };
+
+function syncCanvasCursor() {
   if (state.mode === 'custom') {
-    overlayEl.classList.add('mode-interact');
+    overlayEl.classList.remove('mode-duplicate', 'mode-grab', 'mode-grabbing');
+    overlayEl.style.cursor = '';
+    return;
+  }
+
+  const hoveredGuide =
+    !state.drag && lastOverlayHover.guideId
+      ? state.userGuides.find((item) => item.id === lastOverlayHover.guideId) || null
+      : null;
+
+  let showDuplicate = false;
+  if (state.drag?.kind === 'move' || state.drag?.kind === 'guide') {
+    showDuplicate = Boolean(state.drag.altDuplicate);
+  } else if (!state.drag && !state.penDraft && lastOverlayHover.over && !lastOverlayHover.onHandle && state.altPressed) {
+    showDuplicate = Boolean(hoveredGuide || (state.tool === 'select' && lastOverlayHover.onShape));
+  }
+
+  if (showDuplicate) {
+    overlayEl.classList.add('mode-duplicate');
+    overlayEl.classList.remove('mode-grab', 'mode-grabbing');
+    overlayEl.style.cursor = '';
+    return;
+  }
+
+  overlayEl.classList.remove('mode-duplicate');
+  if (state.drag?.kind === 'guide') {
+    overlayEl.classList.remove('mode-grab', 'mode-grabbing');
+    overlayEl.style.cursor = state.drag.axis === 'x' ? 'ew-resize' : 'ns-resize';
   } else if (state.drag?.kind === 'move') {
     overlayEl.classList.add('mode-grabbing');
-  } else if (state.tool === 'select') {
+    overlayEl.classList.remove('mode-grab');
+    overlayEl.style.cursor = '';
+  } else if (state.drag?.kind === 'rotate') {
+    overlayEl.classList.remove('mode-grab', 'mode-grabbing');
+    overlayEl.style.cursor = 'grabbing';
+  } else if (!state.drag && lastOverlayHover.over && !lastOverlayHover.onHandle) {
+    if (hoveredGuide) {
+      overlayEl.style.cursor = hoveredGuide.axis === 'x' ? 'ew-resize' : 'ns-resize';
+      overlayEl.classList.remove('mode-grab');
+    } else {
+      overlayEl.style.cursor = '';
+      overlayEl.classList.toggle('mode-grab', state.tool === 'select' && lastOverlayHover.onShape);
+    }
+  } else if (!state.drag) {
+    overlayEl.style.cursor = '';
+    overlayEl.classList.remove('mode-grab', 'mode-grabbing');
+  }
+}
+
+function updateOverlayClass() {
+  overlayEl.classList.remove('mode-select', 'mode-grab', 'mode-grabbing', 'mode-duplicate', 'mode-interact', 'mode-locked');
+  if (state.mode === 'custom') {
+    overlayEl.classList.add('mode-interact');
+    overlayEl.style.cursor = '';
+    return;
+  }
+  if (state.tool === 'select') {
     overlayEl.classList.add('mode-select');
   }
+  syncCanvasCursor();
 }
 
 function isSelected(id) {
@@ -1192,23 +1248,89 @@ function detachGuideWindowListeners() {
   window.removeEventListener('pointercancel', onGuideWindowUp);
 }
 
+function updateGuideCoordsText(axis, pos, isDup, limit) {
+  const out = pos <= 0 || pos >= limit;
+  const hint = out ? (isDup ? ' (release to cancel)' : ' (release to remove)') : '';
+  const prefix = isDup ? 'copy guide' : 'guide';
+  cursorCoordsEl.textContent =
+    axis === 'x' ? `${prefix} x: ${pos}${hint}` : `${prefix} y: ${pos}${hint}`;
+}
+
+function setActiveDragAlt(altKey) {
+  const nextAlt = Boolean(altKey);
+  state.altPressed = nextAlt;
+
+  if (state.drag?.kind === 'move') {
+    if (state.drag.altDuplicate !== nextAlt) {
+      state.drag.altDuplicate = nextAlt;
+      if (nextAlt && state.smartGuides.length > 0) {
+        state.smartGuides = [];
+        renderOverlay();
+      }
+    }
+    syncCanvasCursor();
+    return;
+  }
+
+  if (state.drag?.kind === 'guide') {
+    if (state.drag.altDuplicate !== nextAlt) {
+      state.drag.altDuplicate = nextAlt;
+      const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
+      if (guide) {
+        const { width: w, height: h } = getDisplaySize();
+        const limit = guide.axis === 'x' ? w : h;
+        const previewPos = Number.isFinite(state.drag.previewPos) ? state.drag.previewPos : guide.pos;
+        const inputEl = document.querySelector(`#guides-list input[data-guide-input="${guide.id}"]`);
+        if (nextAlt) {
+          guide.pos = state.drag.origPos;
+          if (inputEl) inputEl.value = String(state.drag.origPos);
+        } else {
+          guide.pos = previewPos;
+          if (inputEl) inputEl.value = String(previewPos);
+        }
+        if (state.drag.moved) {
+          updateGuideCoordsText(guide.axis, previewPos, nextAlt, limit);
+        }
+        renderOverlay();
+      }
+    }
+    syncCanvasCursor();
+    return;
+  }
+
+  syncCanvasCursor();
+}
+
 function onGuideWindowMove(event) {
   if (!state.drag || state.drag.kind !== 'guide' || state.drag.pointerId !== event.pointerId) return;
   const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
   if (!guide) return;
   const { width: w, height: h } = getDisplaySize();
-  const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !event.altKey });
+  const isDup = Boolean(event.altKey);
+  state.altPressed = isDup;
+  const altChanged = isDup !== state.drag.altDuplicate;
+  state.drag.altDuplicate = isDup;
+  const pt = getCanvasCoords(event, { applySnap: state.snapToGrid });
   const pos = guide.axis === 'x' ? pt.x : pt.y;
-  if (pos === state.drag.origPos && !state.drag.moved) return;
-  state.drag.moved = true;
+  if (pos === state.drag.origPos && !state.drag.moved && !altChanged) return;
+  if (pos !== state.drag.origPos) state.drag.moved = true;
+  state.drag.previewPos = pos;
   const limit = guide.axis === 'x' ? w : h;
-  guide.pos = pos;
-  const removeHint = pos <= 0 || pos >= limit ? ' (release to remove)' : '';
-  cursorCoordsEl.textContent =
-    guide.axis === 'x' ? `guide x: ${pos}${removeHint}` : `guide y: ${pos}${removeHint}`;
   const inputEl = document.querySelector(`#guides-list input[data-guide-input="${guide.id}"]`);
-  if (inputEl) inputEl.value = String(pos);
-  updateGuideVisualInPlace(guide);
+  if (isDup) {
+    guide.pos = state.drag.origPos;
+    if (inputEl) inputEl.value = String(state.drag.origPos);
+  } else {
+    guide.pos = pos;
+    if (inputEl) inputEl.value = String(pos);
+  }
+  if (state.drag.moved) updateGuideCoordsText(guide.axis, pos, isDup, limit);
+  syncCanvasCursor();
+  if (isDup || altChanged) {
+    renderOverlay();
+  } else {
+    updateGuideVisualInPlace(guide);
+  }
 }
 
 function onGuideWindowUp(event) {
@@ -1345,23 +1467,28 @@ overlayEl.addEventListener('pointerdown', (event) => {
       (attrId ? state.userGuides.find((g) => g.id === attrId) : null);
     if (hitGuide) {
       const prevHovered = state.hoveredGuideId;
+      const isDup = Boolean(event.altKey);
+      state.altPressed = isDup;
       state.drag = {
         kind: 'guide',
         pointerId: event.pointerId,
         guideId: hitGuide.id,
         axis: hitGuide.axis,
         origPos: hitGuide.pos,
+        previewPos: hitGuide.pos,
+        altDuplicate: isDup,
         moved: false,
       };
       state.hoveredGuideId = hitGuide.id;
-      overlayEl.style.cursor = hitGuide.axis === 'x' ? 'ew-resize' : 'ns-resize';
+      lastOverlayHover = { over: true, onHandle: false, onShape: false, guideId: hitGuide.id };
+      syncCanvasCursor();
       try {
         overlayEl.setPointerCapture(event.pointerId);
       } catch (_) {}
       window.addEventListener('pointermove', onGuideWindowMove);
       window.addEventListener('pointerup', onGuideWindowUp);
       window.addEventListener('pointercancel', onGuideWindowUp);
-      if (prevHovered !== hitGuide.id) renderOverlay();
+      if (prevHovered !== hitGuide.id || isDup) renderOverlay();
       return;
     }
   }
@@ -1419,6 +1546,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
       return;
     }
 
+    state.altPressed = Boolean(event.altKey);
     const keyCandidateId =
       event.altKey && !event.shiftKey && state.selectedIds.length >= 2 && isSelected(hit.id)
         ? hit.id
@@ -1436,13 +1564,14 @@ overlayEl.addEventListener('pointerdown', (event) => {
 
     const movingShapes = getSelectedShapes();
     if (movingShapes.length > 0 && isSelected(hit.id)) {
+      lastOverlayHover = { over: true, onHandle: false, onShape: true, guideId: null };
       state.drag = {
         kind: 'move',
         pointerId: event.pointerId,
         start: pt,
         origShapes: movingShapes.map(cloneShape),
         previewShapes: movingShapes.map(cloneShape),
-        altDuplicate: Boolean(event.altKey && !event.shiftKey),
+        altDuplicate: Boolean(event.altKey),
         keyCandidateId,
         moved: false,
       };
@@ -1519,10 +1648,13 @@ overlayEl.addEventListener('contextmenu', (event) => {
 });
 
 overlayEl.addEventListener('pointermove', (event) => {
+  state.altPressed = Boolean(event.altKey);
   const rawPt = getCanvasCoords(event, { applySnap: false });
   cursorCoordsEl.textContent = `x: ${rawPt.x}, y: ${rawPt.y}`;
 
   if (state.penDraft) {
+    lastOverlayHover = { over: true, onHandle: false, onShape: false, guideId: null };
+    syncCanvasCursor();
     const snapPt = getCanvasCoords(event, { applySnap: true });
     const first = state.penDraft.points[0];
     const last = state.penDraft.points[state.penDraft.points.length - 1];
@@ -1540,16 +1672,12 @@ overlayEl.addEventListener('pointermove', (event) => {
       Boolean(event.target?.hasAttribute?.('data-vertex-index'));
     const hoveredGuide = onHandle ? null : findUserGuideAt(event.clientX, event.clientY, 10);
     const nextHoverId = hoveredGuide ? hoveredGuide.id : null;
-    if (hoveredGuide) {
-      overlayEl.style.cursor = hoveredGuide.axis === 'x' ? 'ew-resize' : 'ns-resize';
-      overlayEl.classList.remove('mode-grab');
-    } else {
-      overlayEl.style.cursor = '';
-      if (state.tool === 'select' && !onHandle) {
-        const hit = hitTestShapes(getActiveShapes(), rawPt.x, rawPt.y);
-        overlayEl.classList.toggle('mode-grab', Boolean(hit));
-      }
-    }
+    const hitShape =
+      !hoveredGuide && !onHandle && state.tool === 'select'
+        ? Boolean(hitTestShapes(getActiveShapes(), rawPt.x, rawPt.y))
+        : false;
+    lastOverlayHover = { over: true, onHandle, onShape: hitShape, guideId: nextHoverId };
+    syncCanvasCursor();
     if (nextHoverId !== state.hoveredGuideId) {
       state.hoveredGuideId = nextHoverId;
       renderOverlay();
@@ -1681,6 +1809,8 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (state.drag.kind === 'move') {
+    state.drag.altDuplicate = Boolean(event.altKey);
+    syncCanvasCursor();
     let dx = rawPt.x - state.drag.start.x;
     let dy = rawPt.y - state.drag.start.y;
     if (state.snapToGrid) {
@@ -1744,17 +1874,44 @@ function finishDrag(event) {
 
   if (drag.kind === 'guide') {
     detachGuideWindowListeners();
-    if (!drag.moved) return;
-    overlayEl.style.cursor = '';
-    const { width: w, height: h } = getDisplaySize();
+    const cancelled = event?.type === 'pointercancel';
+    const isDup = cancelled ? false : event ? Boolean(event.altKey) : Boolean(drag.altDuplicate);
     const guide = state.userGuides.find((g) => g.id === drag.guideId);
+    if (cancelled) {
+      if (guide && Number.isFinite(drag.origPos)) guide.pos = drag.origPos;
+      syncCanvasCursor();
+      renderGuidesList();
+      renderOverlay();
+      return;
+    }
+    if (!drag.moved) {
+      syncCanvasCursor();
+      renderOverlay();
+      return;
+    }
+    const { width: w, height: h } = getDisplaySize();
     if (guide) {
       const limit = guide.axis === 'x' ? w : h;
-      if (guide.pos <= 0 || guide.pos >= limit) {
-        state.userGuides = state.userGuides.filter((g) => g.id !== guide.id);
-        if (state.hoveredGuideId === guide.id) state.hoveredGuideId = null;
+      const finalPos = Number.isFinite(drag.previewPos) ? drag.previewPos : guide.pos;
+      if (isDup) {
+        guide.pos = drag.origPos;
+        if (finalPos > 0 && finalPos < limit && Math.abs(finalPos - drag.origPos) >= 1) {
+          const newGuide = { id: createUniqueGuideId(state.userGuides), axis: guide.axis, pos: finalPos };
+          state.userGuides.push(newGuide);
+          state.selectedGuideIds = [newGuide.id];
+          state.hoveredGuideId = newGuide.id;
+          lastOverlayHover = { ...lastOverlayHover, guideId: newGuide.id };
+        }
+      } else {
+        guide.pos = finalPos;
+        if (finalPos <= 0 || finalPos >= limit) {
+          state.userGuides = state.userGuides.filter((g) => g.id !== guide.id);
+          if (state.hoveredGuideId === guide.id) state.hoveredGuideId = null;
+          if (lastOverlayHover.guideId === guide.id) lastOverlayHover.guideId = null;
+        }
       }
     }
+    syncCanvasCursor();
     persistState();
     renderGuidesList();
     renderOverlay();
@@ -1769,7 +1926,11 @@ function finishDrag(event) {
   }
 
   if (drag.kind === 'move' || drag.kind === 'rotate' || drag.kind === 'groupResize') {
-    overlayEl.style.cursor = '';
+    const isDupMove =
+      drag.kind === 'move' &&
+      event?.type !== 'pointercancel' &&
+      (event ? Boolean(event.altKey) : Boolean(drag.altDuplicate));
+    syncCanvasCursor();
     if (drag.kind === 'move' && !drag.moved && drag.keyCandidateId) {
       state.keyObjectId = drag.keyCandidateId;
       state.alignTo = 'key';
@@ -1778,7 +1939,7 @@ function finishDrag(event) {
       renderOverlay();
       return;
     }
-    if (drag.kind === 'move' && drag.moved && drag.altDuplicate && drag.previewShapes?.length) {
+    if (isDupMove && drag.moved && drag.previewShapes?.length) {
       pushHistory();
       const shapes = getActiveShapes();
       const newIds = [];
@@ -1864,10 +2025,16 @@ function finishDrag(event) {
 
 overlayEl.addEventListener('pointerup', finishDrag);
 overlayEl.addEventListener('pointercancel', finishDrag);
+overlayEl.addEventListener('pointerenter', (event) => {
+  state.altPressed = Boolean(event.altKey);
+  lastOverlayHover = { ...lastOverlayHover, over: true };
+  syncCanvasCursor();
+});
 overlayEl.addEventListener('pointerleave', () => {
+  lastOverlayHover = { over: false, onHandle: false, onShape: false, guideId: null };
   if (!state.drag) {
     cursorCoordsEl.textContent = 'x: —, y: —';
-    overlayEl.style.cursor = '';
+    syncCanvasCursor();
     let needsRender = false;
     if (state.hoveredGuideId !== null) {
       state.hoveredGuideId = null;
@@ -1989,8 +2156,8 @@ btnSnap.addEventListener('click', () => {
 function syncGuidesButton() {
   btnGuides.setAttribute('aria-pressed', String(state.showGuides));
   btnGuides.title = state.showGuides
-    ? 'Hide guides (hold Alt while dragging to bypass)'
-    : 'Show guides (hold Alt while dragging to bypass)';
+    ? 'Hide guides (Alt+drag a guide to duplicate, Alt while moving to bypass snap)'
+    : 'Show guides (Alt+drag a guide to duplicate, Alt while moving to bypass snap)';
 }
 
 btnGuides.addEventListener('click', () => {
@@ -2930,6 +3097,16 @@ function isTypingTarget(target) {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Alt') {
+    if (
+      !isTypingTarget(event.target) &&
+      (state.drag?.kind === 'move' || state.drag?.kind === 'guide' || lastOverlayHover.over)
+    ) {
+      event.preventDefault();
+    }
+    if (!event.repeat) setActiveDragAlt(true);
+  }
+
   const mod = event.metaKey || event.ctrlKey;
 
   if (mod && event.key === 'Enter') {
@@ -3170,11 +3347,11 @@ window.addEventListener('keydown', (event) => {
           if (guide && Number.isFinite(state.drag.origPos)) {
             guide.pos = state.drag.origPos;
           }
-          overlayEl.style.cursor = '';
           renderGuidesList();
         }
         state.drag = null;
         state.guides = { x: null, y: null };
+        syncCanvasCursor();
         renderOverlay();
       } else if (state.vertexEditMode) {
         state.vertexEditMode = false;
@@ -3199,6 +3376,16 @@ window.addEventListener('keydown', (event) => {
       }
       break;
   }
+});
+
+window.addEventListener('keyup', (event) => {
+  if (event.key === 'Alt') {
+    setActiveDragAlt(false);
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (state.altPressed) setActiveDragAlt(false);
 });
 
 // ── Resizable Split Divider ──────────────────────────────────────

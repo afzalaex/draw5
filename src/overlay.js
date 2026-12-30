@@ -234,7 +234,9 @@ export function createOverlayRenderer({
     const scale = getOverlayStrokeScale();
     const dash = `${roundNum(6 / scale, 1)} ${roundNum(4 / scale, 1)}`;
     const tickLen = roundNum(6 / scale, 1);
-    const activeGuideId = state.drag?.kind === 'guide' ? state.drag.guideId : null;
+    const activeGuide = state.drag?.kind === 'guide' ? state.drag : null;
+    const activeGuideId = activeGuide ? activeGuide.guideId : null;
+    const isDupGuide = Boolean(activeGuide?.altDuplicate);
 
     const root = createSvgEl('g', { 'pointer-events': 'none' });
     for (const guide of state.userGuides) {
@@ -242,7 +244,7 @@ export function createOverlayRenderer({
       if (!Number.isFinite(pos)) continue;
       const isVert = guide.axis === 'x';
       const limit = isVert ? w : h;
-      const isActive = guide.id === activeGuideId;
+      const isActive = !isDupGuide && guide.id === activeGuideId;
       const isHovered = !activeGuideId && guide.id === state.hoveredGuideId;
       const isSelectedGuide = (state.selectedGuideIds || []).includes(guide.id);
       const isKeyGuide = state.guideAlignTo === 'key' && isSelectedGuide && state.keyGuideId === guide.id;
@@ -280,6 +282,31 @@ export function createOverlayRenderer({
         createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
       }
       root.appendChild(grp);
+    }
+
+    if (isDupGuide && Number.isFinite(activeGuide.previewPos)) {
+      const pos = Number(activeGuide.previewPos);
+      const isVert = activeGuide.axis === 'x';
+      const limit = isVert ? w : h;
+      const willCancel = pos <= 0 || pos >= limit;
+      const strokeColor = willCancel ? '#e0475b' : '#7cc4ff';
+      const dupGrp = createSvgEl('g', {
+        'data-guide-dup-preview': '1',
+        'pointer-events': 'none',
+      });
+      dupGrp.appendChild(
+        createSvgEl('line', {
+          x1: isVert ? pos : 0,
+          y1: isVert ? 0 : pos,
+          x2: isVert ? pos : w,
+          y2: isVert ? h : pos,
+          stroke: strokeColor,
+          'stroke-width': roundNum(1.8 / scale, 2),
+          'pointer-events': 'none',
+        })
+      );
+      createGuideTicks(dupGrp, isVert, pos, w, h, strokeColor, tickLen, scale);
+      root.appendChild(dupGrp);
     }
     overlayEl.appendChild(root);
   }
