@@ -1012,7 +1012,7 @@ export function hitTestShape(shape, px, py) {
       const pts = shape.points || [];
       if (pts.length === 0) return false;
       if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= strokeTol;
-      if (shape.closed && (shape.fill || shape.gradient) && pts.length >= 3 && pointInPolygon(px, py, pts)) {
+      if ((shape.fill || shape.gradient) && pts.length >= 3 && pointInPolygon(px, py, pts)) {
         let parity = 1;
         if (shape.contours) {
           for (const c of shape.contours) {
