@@ -11,6 +11,7 @@ import {
   translateShape,
 } from './model.js';
 import {
+  computeGuideDistributePositions,
   effectiveAlignMode,
   getSelectionRotation,
   getTransformPivot,
@@ -107,7 +108,14 @@ export function createInspectorController({
   const gridStepEl = document.getElementById('grid-step');
   const btnClear = document.getElementById('btn-clear');
   const btnClearGuides = document.getElementById('btn-clear-guides');
+  const btnSelectAllGuides = document.getElementById('btn-select-all-guides');
   const guidesListEl = document.getElementById('guides-list');
+  const guidesAlignPanelEl = document.getElementById('guides-align-panel');
+  const guideAlignToEl = document.getElementById('guide-align-to');
+  const guideKeyHintEl = document.getElementById('guide-key-hint');
+  const guideGapInput = document.getElementById('guide-gap');
+  const guideAlignBtns = Array.from(document.querySelectorAll('[data-guide-align]'));
+  const guideDistBtns = Array.from(document.querySelectorAll('[data-guide-distribute]'));
   const inspectorShapeTitle = document.getElementById('inspector-shape-title');
   const inspectorGeomEl = document.getElementById('inspector-geom');
   const inspectorPathRow = document.getElementById('inspector-path-row');
@@ -184,11 +192,14 @@ export function createInspectorController({
   function syncAlignUI(selected) {
     if (alignToModeEl) {
       const multi = selected.length >= 2;
+      const hasGuides = state.userGuides.length > 0;
       const selOpt = alignToModeEl.querySelector('option[value="selection"]');
       const keyOpt = alignToModeEl.querySelector('option[value="key"]');
+      const guidesOpt = alignToModeEl.querySelector('option[value="guides"]');
       if (selOpt) selOpt.disabled = !multi;
       if (keyOpt) keyOpt.disabled = !multi;
-      alignToModeEl.value = effectiveAlignMode(selected, state.alignTo);
+      if (guidesOpt) guidesOpt.disabled = !hasGuides;
+      alignToModeEl.value = effectiveAlignMode(selected, state.alignTo, state.userGuides.length);
     }
     if (alignKeyHintEl) {
       if (selected.length >= 2 && state.alignTo === 'key') {
@@ -221,12 +232,100 @@ export function createInspectorController({
     }
   }
 
+  function getGuideGapValue() {
+    if (!guideGapInput) return null;
+    const raw = guideGapInput.value.trim();
+    if (raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) && num >= 0 ? num : null;
+  }
+
+  function getTargetGuides() {
+    const valid = new Set(state.userGuides.map((g) => g.id));
+    state.selectedGuideIds = (state.selectedGuideIds || []).filter((id) => valid.has(id));
+    if (state.keyGuideId && !state.selectedGuideIds.includes(state.keyGuideId)) {
+      state.keyGuideId = state.selectedGuideIds[0] || null;
+    }
+    if (state.selectedGuideIds.length > 0) {
+      const sel = new Set(state.selectedGuideIds);
+      return state.userGuides.filter((g) => sel.has(g.id));
+    }
+    return state.userGuides;
+  }
+
+  function syncGuidesAlignPanel() {
+    if (!guidesAlignPanelEl) return;
+    const hasGuides = state.userGuides.length > 0;
+    guidesAlignPanelEl.hidden = !hasGuides;
+    if (btnSelectAllGuides) {
+      btnSelectAllGuides.hidden = !hasGuides;
+      const allSelected = hasGuides && state.selectedGuideIds.length === state.userGuides.length;
+      btnSelectAllGuides.textContent = allSelected ? 'None' : 'All';
+    }
+    if (!hasGuides) return;
+
+    const targets = getTargetGuides();
+    const vCount = targets.filter((g) => g.axis === 'x').length;
+    const hCount = targets.filter((g) => g.axis === 'y').length;
+    const hasShapes = getActiveShapes().length > 0;
+    const canKey = targets.length >= 2;
+
+    if (guideAlignToEl) {
+      const objOpt = guideAlignToEl.querySelector('option[value="objects"]');
+      const keyOpt = guideAlignToEl.querySelector('option[value="key"]');
+      if (objOpt) objOpt.disabled = !hasShapes;
+      if (keyOpt) keyOpt.disabled = !canKey;
+      if (state.guideAlignTo === 'objects' && !hasShapes) state.guideAlignTo = 'canvas';
+      if (state.guideAlignTo === 'key' && !canKey) state.guideAlignTo = 'canvas';
+      guideAlignToEl.value = state.guideAlignTo;
+    }
+
+    if (guideKeyHintEl) {
+      if (state.guideAlignTo === 'key' && canKey) {
+        if (!state.keyGuideId || !targets.some((g) => g.id === state.keyGuideId)) {
+          state.keyGuideId = targets[0].id;
+        }
+        const kg = targets.find((g) => g.id === state.keyGuideId);
+        guideKeyHintEl.textContent = kg
+          ? `Key: ${kg.axis === 'x' ? 'V' : 'H'} ${roundNum(kg.pos, 0)} · Alt+click row to change`
+          : '';
+        guideKeyHintEl.hidden = !kg;
+      } else {
+        guideKeyHintEl.hidden = true;
+      }
+    }
+
+    for (const btn of guideAlignBtns) {
+      const mode = btn.dataset.guideAlign;
+      const isHoriz = mode === 'left' || mode === 'centerX' || mode === 'right';
+      btn.disabled = isHoriz ? vCount === 0 : hCount === 0;
+    }
+
+    const hasGap = getGuideGapValue() !== null;
+    const minNeeded = hasGap ? 2 : 3;
+    for (const btn of guideDistBtns) {
+      const axis = btn.dataset.guideDistribute;
+      btn.disabled = axis === 'x' ? vCount < minNeeded : hCount < minNeeded;
+    }
+  }
+
   function renderGuidesList() {
     guidesListEl.innerHTML = '';
     btnClearGuides.hidden = state.userGuides.length === 0;
+    const valid = new Set(state.userGuides.map((g) => g.id));
+    state.selectedGuideIds = (state.selectedGuideIds || []).filter((id) => valid.has(id));
+    if (state.keyGuideId && !state.selectedGuideIds.includes(state.keyGuideId)) {
+      state.keyGuideId = state.selectedGuideIds[0] || null;
+    }
+
     for (const g of state.userGuides) {
       const row = document.createElement('div');
       row.className = 'guide-row';
+      const isSel = state.selectedGuideIds.includes(g.id);
+      if (isSel) row.classList.add('selected');
+      if (state.guideAlignTo === 'key' && isSel && state.keyGuideId === g.id) {
+        row.classList.add('is-key');
+      }
 
       const axis = document.createElement('span');
       axis.className = 'guide-axis';
@@ -254,9 +353,30 @@ export function createInspectorController({
       rm.className = 'guide-rm-btn';
       rm.title = 'Remove guide';
       rm.textContent = '×';
-      rm.addEventListener('click', () => {
+      rm.addEventListener('click', (e) => {
+        e.stopPropagation();
         state.userGuides = state.userGuides.filter((item) => item.id !== g.id);
+        state.selectedGuideIds = state.selectedGuideIds.filter((id) => id !== g.id);
+        if (state.keyGuideId === g.id) state.keyGuideId = state.selectedGuideIds[0] || null;
         persistState();
+        renderGuidesList();
+        renderOverlay();
+      });
+
+      row.addEventListener('click', (e) => {
+        if (e.target === input || e.target === rm) return;
+        if (e.altKey && state.selectedGuideIds.length >= 2 && state.selectedGuideIds.includes(g.id)) {
+          state.keyGuideId = g.id;
+          state.guideAlignTo = 'key';
+        } else if (e.shiftKey) {
+          if (state.selectedGuideIds.includes(g.id)) {
+            state.selectedGuideIds = state.selectedGuideIds.filter((id) => id !== g.id);
+          } else {
+            state.selectedGuideIds = [...state.selectedGuideIds, g.id];
+          }
+        } else {
+          state.selectedGuideIds = [g.id];
+        }
         renderGuidesList();
         renderOverlay();
       });
@@ -264,6 +384,96 @@ export function createInspectorController({
       row.append(axis, input, rm);
       guidesListEl.appendChild(row);
     }
+    syncGuidesAlignPanel();
+  }
+
+  if (btnSelectAllGuides) {
+    btnSelectAllGuides.addEventListener('click', () => {
+      const allSelected = state.userGuides.length > 0 && state.selectedGuideIds.length === state.userGuides.length;
+      state.selectedGuideIds = allSelected ? [] : state.userGuides.map((g) => g.id);
+      state.keyGuideId = state.selectedGuideIds[0] || null;
+      renderGuidesList();
+      renderOverlay();
+    });
+  }
+
+  if (guideAlignToEl) {
+    guideAlignToEl.addEventListener('change', () => {
+      const next = guideAlignToEl.value;
+      if (next === 'canvas' || next === 'objects' || next === 'key') {
+        state.guideAlignTo = next;
+        const targets = getTargetGuides();
+        if (next === 'key' && targets.length >= 2 && !targets.some((g) => g.id === state.keyGuideId)) {
+          state.keyGuideId = targets[0].id;
+        }
+        renderGuidesList();
+        renderOverlay();
+      }
+    });
+  }
+
+  if (guideGapInput) {
+    guideGapInput.addEventListener('input', syncGuidesAlignPanel);
+    guideGapInput.addEventListener('change', syncGuidesAlignPanel);
+  }
+
+  for (const btn of guideAlignBtns) {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.guideAlign;
+      const isHoriz = mode === 'left' || mode === 'centerX' || mode === 'right';
+      const axis = isHoriz ? 'x' : 'y';
+      const targets = getTargetGuides().filter((g) => g.axis === axis);
+      if (targets.length === 0) return;
+
+      let targetPos = null;
+      if (state.guideAlignTo === 'key' && targets.length >= 2) {
+        const kg = targets.find((g) => g.id === state.keyGuideId) || targets[0];
+        targetPos = roundNum(Number(kg.pos), 0);
+        for (const g of targets) {
+          if (g.id !== kg.id) g.pos = targetPos;
+        }
+      } else {
+        const shapes = getActiveShapes();
+        const refBounds =
+          state.guideAlignTo === 'objects' && shapes.length > 0
+            ? getCombinedBounds(shapes)
+            : { x: 0, y: 0, w: Number(state.model.width) || 1000, h: Number(state.model.height) || 1000 };
+        switch (mode) {
+          case 'left': targetPos = roundNum(refBounds.x, 0); break;
+          case 'centerX': targetPos = roundNum(refBounds.x + refBounds.w / 2, 0); break;
+          case 'right': targetPos = roundNum(refBounds.x + refBounds.w, 0); break;
+          case 'top': targetPos = roundNum(refBounds.y, 0); break;
+          case 'centerY': targetPos = roundNum(refBounds.y + refBounds.h / 2, 0); break;
+          case 'bottom': targetPos = roundNum(refBounds.y + refBounds.h, 0); break;
+        }
+        if (targetPos !== null) {
+          for (const g of targets) g.pos = targetPos;
+        }
+      }
+      persistState();
+      renderGuidesList();
+      renderOverlay();
+    });
+  }
+
+  for (const btn of guideDistBtns) {
+    btn.addEventListener('click', () => {
+      const axis = btn.dataset.guideDistribute;
+      const targets = getTargetGuides();
+      const explicitGap = getGuideGapValue();
+      const keyGuideId = state.guideAlignTo === 'key' ? state.keyGuideId : null;
+      const updates = computeGuideDistributePositions(targets, axis, explicitGap, {
+        minLimit: 0,
+        keyGuideId,
+      });
+      if (updates.size === 0) return;
+      for (const g of state.userGuides) {
+        if (updates.has(g.id)) g.pos = updates.get(g.id);
+      }
+      persistState();
+      renderGuidesList();
+      renderOverlay();
+    });
   }
 
   function renderLayersList() {

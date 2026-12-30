@@ -25,7 +25,7 @@ Both modes persist independently in `localStorage` (`draw5:v3`), so switching ba
   - **Transform**: 3x3 reference anchor grid (pins corner, edge, or center with a live crosshair marker), persistent rotation degrees across shapes and groups, `%` scale, `90°` CCW/CW rotate buttons, horizontal/vertical flips, and an aspect ratio lock toggle (preserving ellipse ratios on corner drag).
   - **Align**: choose **Canvas**, **Selection**, or **Key object** (`Alt+Click` any already-selected shape in a multi-selection to make it the stationary key object, highlighted with a bold `#e0475b` outline).
   - **Distribute**: horizontal/vertical center distribution and spacing distribution with an optional numeric `Gap` (`px`, blank = auto even distribution). With a numeric gap in **Key object** mode, shapes pack outward on both sides of the stationary key object.
-- **Grid & guides**: joined `Grid` toggle + step selector (`10` / `20` / `40` / `50 px`), `Snap` toggle, and `Guides` eye toggle. Includes smart alignment guides while moving/resizing plus draggable custom vertical/horizontal guides (draggable from any tool, `Alt` bypasses snapping, double-click or drag to an edge to remove, live numeric inputs in the Inspector, excluded from JS/SVG/PNG exports).
+- **Grid & guides**: joined `Grid` toggle + step selector (`10` / `20` / `40` / `50 px`), `Snap` toggle, and `Guides` eye toggle. Includes smart alignment guides while moving/resizing plus draggable custom vertical/horizontal guides (draggable from any tool, `Alt` bypasses snapping, double-click or drag to an edge to remove, live numeric inputs in the Inspector, excluded from JS/SVG/PNG exports). Align and distribute guides against **Canvas**, **Objects**, or a **Key guide** (with optional numeric `Gap`), and align shapes directly to **Guides**.
 - **Inspector, Layers & responsive layout**: canvas dimensions, background color, editable hex inputs for Background, Fill, and Stroke, fill/stroke colors and alpha (`0-100%`), stroke weight, z-order controls, always-visible `Duplicate` / `Delete` actions, undo/redo, resizable split pane, and a collapsible Inspector drawer (**Panel**) on tablets and phones (`<= 960px`).
 - **Files, in-place Save & exports**:
   - `Open` (`Ctrl/Cmd+O`) or drag-and-drop `.svg` / `.js` files: SVG converts to `sketch.js`, declarative JS converts to `sketch.svg`, generative JS auto-opens in **Generative** mode with a notice. Use `Add to canvas` to merge shapes.
@@ -65,7 +65,8 @@ npm run build
 | `Shift+Drag` / `Alt+Drag` (transform handles) | Snap rotate 15° or lock aspect / scale from center |
 | `Alt+Drag` (moving / resizing) | Bypass guide/grid snapping |
 | `[` / `]` (with selection) | Send backward / Bring forward |
-| `Ctrl/Cmd+D` | Duplicate selected shape(s) |
+| `Ctrl/Cmd+C` / `Ctrl/Cmd+V` / `Ctrl/Cmd+D` | Copy / Paste / Duplicate selected shape(s) |
+| `Alt+Drag` (selected shape) | Duplicate while dragging |
 | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` | Undo / Redo |
 | `Delete` / `Backspace` | Delete selected shape(s) |
 | `Ctrl/Cmd+Enter` | Run sketch immediately |

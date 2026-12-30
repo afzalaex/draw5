@@ -1517,6 +1517,30 @@ html.is-generative .inspector-footer {
   padding: 0 4px 0 6px;
   border: 1px solid var(--color-border);
   background: var(--color-bg);
+  cursor: pointer;
+}
+
+.guide-row.selected {
+  background: var(--color-hover);
+  border-color: var(--color-border-strong);
+}
+
+.guide-row.is-key {
+  border-color: var(--color-accent);
+}
+
+.guides-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.guides-align-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
 }
 
 .guide-axis {

@@ -38,6 +38,7 @@ import {
   computeDistributeUpdates,
   currentStyleForTool as currentStyleForToolRaw,
   effectiveAlignMode as effectiveAlignModeRaw,
+  findNearestGuidePos,
   getSelectionRotation,
   getTransformPivot as getTransformPivotRaw,
   resolveKeyObject as resolveKeyObjectRaw,
@@ -418,8 +419,13 @@ const state = {
   snapToGrid: false,
   showGuides: initial.showGuides,
   userGuides: initial.userGuides,
+  selectedGuideIds: [],
+  guideAlignTo: 'canvas', // 'canvas' | 'objects' | 'key'
+  keyGuideId: null,
   hoveredGuideId: null,
   smartGuides: [],
+  clipboard: [],
+  pasteCount: 0,
   gridStep: 20,
   hasError: false,
   consoleEntries: [],
@@ -475,7 +481,7 @@ function showToast(message, variant = 'synced', durationMs = 3600) {
 
 const getTransformPivot = (selected) => getTransformPivotRaw(selected, state.refAnchor);
 const resolveKeyObject = (selected) => resolveKeyObjectRaw(selected, state.keyObjectId);
-const effectiveAlignMode = (selected) => effectiveAlignModeRaw(selected, state.alignTo);
+const effectiveAlignMode = (selected) => effectiveAlignModeRaw(selected, state.alignTo, state.userGuides.length);
 const currentStyleForTool = (tool) => currentStyleForToolRaw(tool, state.style);
 const buildDraftShape = (tool, start, curr, points, style, shiftKey = false) =>
   buildDraftShapeRaw(tool, start, curr, points, style, {
@@ -1413,20 +1419,17 @@ overlayEl.addEventListener('pointerdown', (event) => {
       return;
     }
 
-    if (event.altKey && !event.shiftKey && state.selectedIds.length >= 2 && isSelected(hit.id)) {
-      state.keyObjectId = hit.id;
-      state.alignTo = 'key';
-      state.drag = null;
-      syncStyleControlsFromSelection();
-      updateMeta();
-      renderOverlay();
-      return;
-    }
+    const keyCandidateId =
+      event.altKey && !event.shiftKey && state.selectedIds.length >= 2 && isSelected(hit.id)
+        ? hit.id
+        : null;
 
-    if (event.shiftKey) {
-      toggleSelection(hit.id);
-    } else if (!isSelected(hit.id)) {
-      setSelection([hit.id]);
+    if (!keyCandidateId) {
+      if (event.shiftKey) {
+        toggleSelection(hit.id);
+      } else if (!isSelected(hit.id)) {
+        setSelection([hit.id]);
+      }
     }
     syncStyleControlsFromSelection();
     updateMeta();
@@ -1439,6 +1442,8 @@ overlayEl.addEventListener('pointerdown', (event) => {
         start: pt,
         origShapes: movingShapes.map(cloneShape),
         previewShapes: movingShapes.map(cloneShape),
+        altDuplicate: Boolean(event.altKey && !event.shiftKey),
+        keyCandidateId,
         moved: false,
       };
     } else {
@@ -1765,6 +1770,30 @@ function finishDrag(event) {
 
   if (drag.kind === 'move' || drag.kind === 'rotate' || drag.kind === 'groupResize') {
     overlayEl.style.cursor = '';
+    if (drag.kind === 'move' && !drag.moved && drag.keyCandidateId) {
+      state.keyObjectId = drag.keyCandidateId;
+      state.alignTo = 'key';
+      syncStyleControlsFromSelection();
+      updateMeta();
+      renderOverlay();
+      return;
+    }
+    if (drag.kind === 'move' && drag.moved && drag.altDuplicate && drag.previewShapes?.length) {
+      pushHistory();
+      const shapes = getActiveShapes();
+      const newIds = [];
+      const newCopies = [];
+      for (const ps of drag.previewShapes) {
+        const copy = cloneShape(ps);
+        copy.id = nextShapeId();
+        shapes.push(copy);
+        newIds.push(copy.id);
+        newCopies.push(copy);
+      }
+      setSelection(newIds);
+      applyActiveChange({ previewShape: newCopies.length === 1 ? newCopies[0] : null });
+      return;
+    }
     if (drag.moved && drag.previewShapes?.length) {
       pushHistory();
       const shapes = getActiveShapes();
@@ -1997,8 +2026,12 @@ btnAddVGuide.addEventListener('click', () => addUserGuide('x'));
 btnAddHGuide.addEventListener('click', () => addUserGuide('y'));
 btnClearGuides.addEventListener('click', () => {
   state.userGuides = [];
+  state.selectedGuideIds = [];
+  state.keyGuideId = null;
+  if (state.alignTo === 'guides') state.alignTo = 'canvas';
   persistState();
   renderGuidesList();
+  syncStyleControlsFromSelection();
   renderOverlay();
 });
 
@@ -2636,7 +2669,7 @@ inspStrokeAlpha.addEventListener('input', () => {
 if (alignToModeEl) {
   alignToModeEl.addEventListener('change', () => {
     const next = alignToModeEl.value;
-    if (next === 'canvas' || next === 'selection' || next === 'key') {
+    if (next === 'canvas' || next === 'selection' || next === 'key' || next === 'guides') {
       state.alignTo = next;
       const selected = getSelectedShapes();
       if (next === 'key' && selected.length >= 2) {
@@ -2661,8 +2694,37 @@ for (const btn of alignButtons) {
     if (selected.length === 0) return;
     const mode = effectiveAlignMode(selected);
     const alignKey = btn.dataset.align;
-    pushHistory();
     const shapes = getActiveShapes();
+    if (mode === 'guides') {
+      const isHoriz = alignKey === 'left' || alignKey === 'centerX' || alignKey === 'right';
+      const axis = isHoriz ? 'x' : 'y';
+      const hasAxisGuide = state.userGuides.some((g) => g.axis === axis);
+      if (!hasAxisGuide) {
+        showToast(`Add a ${isHoriz ? 'vertical' : 'horizontal'} guide first.`, 'error', 2800);
+        return;
+      }
+      const refBounds = selected.length === 1 ? getShapeBounds(selected[0]) : getCombinedBounds(selected);
+      const refCoord =
+        alignKey === 'left' ? refBounds.x :
+        alignKey === 'centerX' ? refBounds.x + refBounds.w / 2 :
+        alignKey === 'right' ? refBounds.x + refBounds.w :
+        alignKey === 'top' ? refBounds.y :
+        alignKey === 'centerY' ? refBounds.y + refBounds.h / 2 :
+        refBounds.y + refBounds.h;
+      const targetPos = findNearestGuidePos(refCoord, state.userGuides, axis);
+      if (targetPos === null) return;
+      const dx = isHoriz ? targetPos - refCoord : 0;
+      const dy = isHoriz ? 0 : targetPos - refCoord;
+      if (Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05) return;
+      pushHistory();
+      const idSet = new Set(state.selectedIds);
+      for (let i = 0; i < shapes.length; i++) {
+        if (idSet.has(shapes[i].id)) shapes[i] = translateShape(shapes[i], dx, dy);
+      }
+      applyActiveChange({ run: true, previewShape: selected.length === 1 ? shapes.find((s) => s.id === selected[0].id) : null });
+      return;
+    }
+    pushHistory();
     if (selected.length === 1) {
       const aligned = alignShapeToCanvas(selected[0], alignKey, state.model.width, state.model.height);
       const idx = shapes.findIndex((s) => s.id === selected[0].id);
@@ -2794,6 +2856,34 @@ function redo() {
   applySnapshot(state.redoStack.pop());
 }
 
+function copySelected() {
+  const selected = getSelectedShapes();
+  if (selected.length === 0) return;
+  state.clipboard = selected.map(cloneShape);
+  state.pasteCount = 0;
+  const n = state.clipboard.length;
+  showToast(`Copied ${n} ${n === 1 ? 'shape' : 'shapes'}`, 'synced', 1800);
+}
+
+function pasteClipboard() {
+  if (!state.clipboard || state.clipboard.length === 0) return;
+  state.pasteCount += 1;
+  const offset = 24 * state.pasteCount;
+  pushHistory();
+  const shapes = getActiveShapes();
+  const newIds = [];
+  for (const srcShape of state.clipboard) {
+    const copy = cloneShape(translateShape(srcShape, offset, offset));
+    copy.id = nextShapeId();
+    shapes.push(copy);
+    newIds.push(copy.id);
+  }
+  setSelection(newIds);
+  applyActiveChange({ run: true });
+  const n = newIds.length;
+  showToast(`Pasted ${n} ${n === 1 ? 'shape' : 'shapes'}`, 'synced', 1800);
+}
+
 function duplicateSelected() {
   const selected = getSelectedShapes();
   if (selected.length === 0) return;
@@ -2907,6 +2997,22 @@ window.addEventListener('keydown', (event) => {
       syncStyleControlsFromSelection();
       updateMeta();
       renderOverlay();
+    }
+    return;
+  }
+
+  if (mod && event.key.toLowerCase() === 'c') {
+    if (state.selectedIds.length > 0 && state.mode === 'model') {
+      event.preventDefault();
+      copySelected();
+    }
+    return;
+  }
+
+  if (mod && event.key.toLowerCase() === 'v') {
+    if (state.clipboard.length > 0 && state.mode === 'model') {
+      event.preventDefault();
+      pasteClipboard();
     }
     return;
   }

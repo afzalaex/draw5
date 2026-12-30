@@ -244,9 +244,17 @@ export function createOverlayRenderer({
       const limit = isVert ? w : h;
       const isActive = guide.id === activeGuideId;
       const isHovered = !activeGuideId && guide.id === state.hoveredGuideId;
+      const isSelectedGuide = (state.selectedGuideIds || []).includes(guide.id);
+      const isKeyGuide = state.guideAlignTo === 'key' && isSelectedGuide && state.keyGuideId === guide.id;
       const willRemove = isActive && (pos <= 0 || pos >= limit);
-      const strokeColor = willRemove ? '#e0475b' : isActive || isHovered ? '#7cc4ff' : '#4da6ff';
-      const strokeW = roundNum((isActive || isHovered ? 1.8 : 1.25) / scale, 2);
+      const strokeColor = willRemove
+        ? '#e0475b'
+        : isKeyGuide
+        ? '#e0475b'
+        : isActive || isHovered || isSelectedGuide
+        ? '#7cc4ff'
+        : '#4da6ff';
+      const strokeW = roundNum((isKeyGuide ? 2.4 : isActive || isHovered || isSelectedGuide ? 1.8 : 1.25) / scale, 2);
 
       const grp = createSvgEl('g', {
         'data-guide-group': guide.id,
@@ -263,12 +271,12 @@ export function createOverlayRenderer({
         'pointer-events': 'none',
         'data-guide-id': guide.id,
       };
-      if (!isActive && !isHovered) {
+      if (!isActive && !isHovered && !isSelectedGuide) {
         lineAttrs['stroke-dasharray'] = dash;
       }
       grp.appendChild(createSvgEl('line', lineAttrs));
 
-      if (isActive || isHovered) {
+      if (isActive || isHovered || isSelectedGuide) {
         createGuideTicks(grp, isVert, pos, w, h, strokeColor, tickLen, scale);
       }
       root.appendChild(grp);

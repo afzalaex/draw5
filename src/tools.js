@@ -350,11 +350,70 @@ export function resolveKeyObject(selected, keyObjectId) {
   return selected[0];
 }
 
-export function effectiveAlignMode(selected, alignTo) {
+export function effectiveAlignMode(selected, alignTo, guideCount = 0) {
+  if (alignTo === 'guides' && guideCount > 0) return 'guides';
   if (!selected || selected.length < 2) return 'canvas';
   if (alignTo === 'key') return 'key';
   if (alignTo === 'selection') return 'selection';
   return 'canvas';
+}
+
+export function findNearestGuidePos(targetCoord, guides, axis) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const g of guides || []) {
+    if (g.axis !== axis) continue;
+    const pos = Number(g.pos);
+    if (!Number.isFinite(pos)) continue;
+    const d = Math.abs(pos - targetCoord);
+    if (d < bestDist) {
+      bestDist = d;
+      best = pos;
+    }
+  }
+  return best;
+}
+
+/**
+ * Distributes same-axis guides either evenly (auto) or with an explicit pixel gap.
+ * Honors a pinned Key guide when keyGuideId is matched.
+ */
+export function computeGuideDistributePositions(guides, axis, explicitGap, { minLimit = 0, keyGuideId = null } = {}) {
+  const list = guides.filter((g) => g.axis === axis && Number.isFinite(Number(g.pos))).slice();
+  const minCount = explicitGap !== null ? 2 : 3;
+  if (list.length < minCount) return new Map();
+
+  list.sort((a, b) => Number(a.pos) - Number(b.pos));
+  const updates = new Map();
+  const keyIdx = keyGuideId ? list.findIndex((g) => g.id === keyGuideId) : -1;
+
+  if (explicitGap !== null) {
+    const anchorIdx = keyIdx >= 0 ? keyIdx : 0;
+    const anchorPos = Number(list[anchorIdx].pos);
+    for (let i = anchorIdx + 1; i < list.length; i++) {
+      const nextPos = roundNum(anchorPos + (i - anchorIdx) * explicitGap, 0);
+      if (nextPos !== Number(list[i].pos)) updates.set(list[i].id, nextPos);
+    }
+    for (let i = anchorIdx - 1; i >= 0; i--) {
+      const nextPos = roundNum(anchorPos - (anchorIdx - i) * explicitGap, 0);
+      if (nextPos !== Number(list[i].pos)) updates.set(list[i].id, nextPos);
+    }
+    return updates;
+  }
+
+  const firstPos = Number(list[0].pos);
+  const lastPos = Number(list[list.length - 1].pos);
+  const step = (lastPos - firstPos) / (list.length - 1);
+  const anchorIdx = keyIdx >= 0 ? keyIdx : 0;
+  const anchorPos = Number(list[anchorIdx].pos);
+
+  for (let i = 0; i < list.length; i++) {
+    if (i === anchorIdx) continue;
+    if (keyIdx < 0 && i === list.length - 1) continue;
+    const nextPos = roundNum(Math.max(minLimit, anchorPos + (i - anchorIdx) * step), 0);
+    if (nextPos !== Number(list[i].pos)) updates.set(list[i].id, nextPos);
+  }
+  return updates;
 }
 
 export function alignShapeToBounds(shape, mode, tb) {
