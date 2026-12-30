@@ -58,7 +58,6 @@ export function createPaletteController({
   const btnPalette = document.getElementById('btn-palette');
   const paletteModalEl = document.getElementById('palette-modal');
   const paletteModalCloseBtn = document.getElementById('palette-modal-close');
-  const paletteModalDoneBtn = document.getElementById('palette-modal-done');
   const palModeSharedBtn = document.getElementById('pal-mode-shared');
   const palModeRgbBtn = document.getElementById('pal-mode-rgb');
   const palCountInput = document.getElementById('pal-count');
@@ -284,7 +283,6 @@ export function createPaletteController({
   if (btnPalette) {
     btnPalette.addEventListener('click', open);
     paletteModalCloseBtn.addEventListener('click', close);
-    paletteModalDoneBtn.addEventListener('click', close);
     paletteModalEl.addEventListener('click', (event) => {
       if (event.target === paletteModalEl) close();
     });
