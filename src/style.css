@@ -1777,13 +1777,47 @@ html.is-generative .inspector-footer {
   grid-template-columns: repeat(3, 1fr);
   width: 100%;
   height: 24px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg);
 }
 
 .fill-mode-strip .seg-btn {
-  padding: 0 4px;
-  font-size: 10.5px;
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  height: 100%;
+  padding: 0 4px;
+  border: none;
+  border-right: 1px solid var(--color-border-strong);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.fill-mode-strip .seg-btn:last-child {
+  border-right: none;
+}
+
+.fill-mode-strip .seg-btn.active {
+  background: var(--color-invert-bg);
+  color: var(--color-invert-text);
+}
+
+.fill-mode-strip .seg-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .fill-mode-strip .seg-btn:hover:not(.active):not(:disabled) {
+    background: var(--color-hover);
+    color: var(--color-text);
+  }
 }
 
 .grad-controls {

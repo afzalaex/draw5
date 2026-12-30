@@ -903,9 +903,9 @@ export function createInspectorController({
               b.classList.toggle('active', b.dataset.textAlign === (shape.align || 'left'));
             }
             if (outlineFontNote) {
-              outlineFontNote.textContent = state.customOutlineFontName
-                ? `Outlines: ${state.customOutlineFontName}`
-                : 'Outlines: Inter (load any .ttf/.otf/.woff)';
+              const customName = state.customOutlineFontName;
+              outlineFontNote.hidden = !customName;
+              outlineFontNote.textContent = customName ? `Outline font: ${customName}` : '';
             }
           }
         }
