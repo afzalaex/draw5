@@ -972,7 +972,7 @@ export function hitTestShape(shape, px, py) {
     case 'circle': {
       const r = shape.d / 2;
       const dist = Math.hypot(px - shape.x, py - shape.y);
-      if (shape.fill) return dist <= r + strokeTol * 0.5;
+      if (shape.fill || shape.gradient) return dist <= r + strokeTol * 0.5;
       return Math.abs(dist - r) <= strokeTol;
     }
     case 'ellipse': {
@@ -981,25 +981,29 @@ export function hitTestShape(shape, px, py) {
       const rx = Math.max(shape.w / 2, 1);
       const ry = Math.max(shape.h / 2, 1);
       const norm = ((lx - shape.x) ** 2) / (rx ** 2) + ((ly - shape.y) ** 2) / (ry ** 2);
-      if (shape.fill) return norm <= 1.15;
+      if (shape.fill || shape.gradient) return norm <= 1.15;
       return Math.abs(Math.sqrt(norm) - 1) * Math.min(rx, ry) <= strokeTol;
     }
     case 'rect': {
+      const rx = shape.w >= 0 ? shape.x : shape.x + shape.w;
+      const ry = shape.h >= 0 ? shape.y : shape.y + shape.h;
+      const rw = Math.abs(shape.w);
+      const rh = Math.abs(shape.h);
       const rot = Number(shape.rotation) || 0;
-      const cx = shape.x + shape.w / 2;
-      const cy = shape.y + shape.h / 2;
+      const cx = rx + rw / 2;
+      const cy = ry + rh / 2;
       const [lx, ly] = rot ? rotatePoint(px, py, cx, cy, -rot) : [px, py];
       const inside =
-        lx >= shape.x - strokeTol * 0.4 &&
-        lx <= shape.x + shape.w + strokeTol * 0.4 &&
-        ly >= shape.y - strokeTol * 0.4 &&
-        ly <= shape.y + shape.h + strokeTol * 0.4;
+        lx >= rx - strokeTol * 0.4 &&
+        lx <= rx + rw + strokeTol * 0.4 &&
+        ly >= ry - strokeTol * 0.4 &&
+        ly <= ry + rh + strokeTol * 0.4;
       if (!inside) return false;
-      if (shape.fill) return true;
-      const nearLeft = Math.abs(lx - shape.x) <= strokeTol;
-      const nearRight = Math.abs(lx - (shape.x + shape.w)) <= strokeTol;
-      const nearTop = Math.abs(ly - shape.y) <= strokeTol;
-      const nearBottom = Math.abs(ly - (shape.y + shape.h)) <= strokeTol;
+      if (shape.fill || shape.gradient) return true;
+      const nearLeft = Math.abs(lx - rx) <= strokeTol;
+      const nearRight = Math.abs(lx - (rx + rw)) <= strokeTol;
+      const nearTop = Math.abs(ly - ry) <= strokeTol;
+      const nearBottom = Math.abs(ly - (ry + rh)) <= strokeTol;
       return nearLeft || nearRight || nearTop || nearBottom;
     }
     case 'line':
@@ -1009,11 +1013,13 @@ export function hitTestShape(shape, px, py) {
       if (pts.length === 0) return false;
       if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= strokeTol;
       if (shape.closed && (shape.fill || shape.gradient) && pts.length >= 3 && pointInPolygon(px, py, pts)) {
-        if (shape.contours?.some((c) => c.length >= 3 && pointInPolygon(px, py, c))) {
-          // Inside a hole contour
-        } else {
-          return true;
+        let parity = 1;
+        if (shape.contours) {
+          for (const c of shape.contours) {
+            if (c.length >= 3 && pointInPolygon(px, py, c)) parity ^= 1;
+          }
         }
+        if (parity === 1) return true;
       }
       const segCount = shape.closed ? pts.length : pts.length - 1;
       for (let i = 0; i < segCount; i++) {

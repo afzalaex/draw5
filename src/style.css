@@ -2303,6 +2303,15 @@ html.is-generative .inspector-footer {
   white-space: nowrap;
 }
 
+.stage-marquee {
+  position: absolute;
+  pointer-events: none;
+  border: 1.25px dashed #e0475b;
+  background: rgba(224, 71, 91, 0.14);
+  z-index: 15;
+  box-sizing: border-box;
+}
+
 .runner-host {
   position: absolute;
   inset: 0;

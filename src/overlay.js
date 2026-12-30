@@ -978,22 +978,6 @@ export function createOverlayRenderer({
     });
   }
 
-  function renderMarquee(marquee) {
-    overlayEl.appendChild(
-      createSvgEl('rect', {
-        x: Math.min(marquee.start.x, marquee.curr.x),
-        y: Math.min(marquee.start.y, marquee.curr.y),
-        width: Math.abs(marquee.curr.x - marquee.start.x),
-        height: Math.abs(marquee.curr.y - marquee.start.y),
-        fill: 'rgba(224, 71, 91, 0.14)',
-        stroke: '#e0475b',
-        'stroke-width': 1.25,
-        'stroke-dasharray': '4 3',
-        'pointer-events': 'none',
-      })
-    );
-  }
-
   function renderOverlay() {
     overlayEl.innerHTML = '';
     if (state.mode === 'custom') return;
@@ -1075,9 +1059,8 @@ export function createOverlayRenderer({
         renderRotateBadge(text, b.x + b.w / 2, b.y + b.h + 14);
       }
       return;
-    } else if (state.drag?.kind === 'marquee') {
-      renderMarquee(state.drag);
     }
+    // Marquee selection box is rendered in #stage-marquee so it spans seamlessly outside the canvas frame.
 
     if (state.penDraft) renderPenDraft();
 

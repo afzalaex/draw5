@@ -193,6 +193,7 @@ const canvasStageEl = document.getElementById('canvas-stage');
 const sketchFrameEl = document.getElementById('sketch-frame');
 const runnerHostEl = document.getElementById('runner-host');
 const overlayEl = document.getElementById('draw-overlay');
+const stageMarqueeEl = document.getElementById('stage-marquee');
 
 const toolButtons = Array.from(document.querySelectorAll('.tool-btn'));
 const btnRun = document.getElementById('btn-run');
@@ -968,14 +969,15 @@ function syncStyleControlsFromSelection() {
     strokeWeightEl.min = '1';
     strokeWeightEl.max = '24';
     if (shape.type !== 'line') {
-      fillEnabledEl.checked = Boolean(shape.fill);
+      const hasFillOrGrad = Boolean(shape.fill || shape.gradient);
+      fillEnabledEl.checked = hasFillOrGrad;
       if (shape.fill) {
         const fh = rgbToHex(shape.fill);
         fillColorEl.value = fh;
         if (document.activeElement !== fillHexEl) fillHexEl.value = fh;
       }
-      fillColorEl.disabled = !shape.fill;
-      fillHexEl.disabled = !shape.fill;
+      fillColorEl.disabled = !hasFillOrGrad;
+      fillHexEl.disabled = !hasFillOrGrad;
     }
     strokeEnabledEl.checked = Boolean(shape.stroke);
     if (shape.stroke) {
@@ -1358,14 +1360,16 @@ function handleSvgEdited(svgText) {
 }
 
 // ── Coordinate Mapping, Snap & Gestures ──────────────────────────
-function getCanvasCoords(event, { applySnap = false } = {}) {
+function getCanvasCoords(event, { applySnap = false, clamp = true } = {}) {
   const rect = overlayEl.getBoundingClientRect();
   const w = Number(state.model.width) || 800;
   const h = Number(state.model.height) || 600;
   let x = ((event.clientX - rect.left) / Math.max(1, rect.width)) * w;
   let y = ((event.clientY - rect.top) / Math.max(1, rect.height)) * h;
-  x = Math.max(0, Math.min(w, x));
-  y = Math.max(0, Math.min(h, y));
+  if (clamp) {
+    x = Math.max(0, Math.min(w, x));
+    y = Math.max(0, Math.min(h, y));
+  }
   if (applySnap && state.snapToGrid) {
     const step = Math.max(5, Number(state.gridStep) || 20);
     x = Math.round(x / step) * step;
@@ -1531,6 +1535,122 @@ function onGuideWindowUp(event) {
   if (!state.drag || state.drag.kind !== 'guide' || state.drag.pointerId !== event.pointerId) return;
   finishDrag(event);
 }
+
+function hideStageMarquee() {
+  if (stageMarqueeEl) stageMarqueeEl.hidden = true;
+}
+
+function updateStageMarquee(drag) {
+  if (!stageMarqueeEl || !drag || !drag.startClient || !drag.currClient) return;
+  const dist = Math.hypot(drag.currClient.x - drag.startClient.x, drag.currClient.y - drag.startClient.y);
+  if (dist <= 2) {
+    stageMarqueeEl.hidden = true;
+    return;
+  }
+  const sr = canvasStageEl.getBoundingClientRect();
+  const x1 = Math.max(0, Math.min(sr.width, drag.startClient.x - sr.left));
+  const y1 = Math.max(0, Math.min(sr.height, drag.startClient.y - sr.top));
+  const x2 = Math.max(0, Math.min(sr.width, drag.currClient.x - sr.left));
+  const y2 = Math.max(0, Math.min(sr.height, drag.currClient.y - sr.top));
+  stageMarqueeEl.style.left = `${roundNum(Math.min(x1, x2), 1)}px`;
+  stageMarqueeEl.style.top = `${roundNum(Math.min(y1, y2), 1)}px`;
+  stageMarqueeEl.style.width = `${roundNum(Math.abs(x2 - x1), 1)}px`;
+  stageMarqueeEl.style.height = `${roundNum(Math.abs(y2 - y1), 1)}px`;
+  stageMarqueeEl.hidden = false;
+}
+
+function detachMarqueeWindowListeners() {
+  window.removeEventListener('pointermove', onMarqueeWindowMove);
+  window.removeEventListener('pointerup', onMarqueeWindowUp);
+  window.removeEventListener('pointercancel', onMarqueeWindowUp);
+}
+
+function onMarqueeWindowMove(event) {
+  if (!state.drag || state.drag.kind !== 'marquee' || state.drag.pointerId !== event.pointerId) return;
+  const rawPt = getCanvasCoords(event, { applySnap: false, clamp: false });
+  cursorCoordsEl.textContent = `x: ${rawPt.x}, y: ${rawPt.y}`;
+  state.drag.curr = rawPt;
+  state.drag.currClient = { x: event.clientX, y: event.clientY };
+  updateStageMarquee(state.drag);
+  const box = {
+    x: Math.min(state.drag.start.x, rawPt.x),
+    y: Math.min(state.drag.start.y, rawPt.y),
+    w: Math.abs(rawPt.x - state.drag.start.x),
+    h: Math.abs(rawPt.y - state.drag.start.y),
+  };
+  const screenDist = Math.hypot(
+    state.drag.currClient.x - state.drag.startClient.x,
+    state.drag.currClient.y - state.drag.startClient.y
+  );
+  if (screenDist > 2) {
+    state.drag.moved = true;
+    const hitIds = expandIdsWithGroups(
+      getActiveShapes(),
+      getActiveShapes()
+        .filter((s) => !s.hidden && !s.locked && boundsIntersect(getShapeBounds(s), box))
+        .map((s) => s.id)
+    );
+    setSelection([...state.drag.baseIds, ...hitIds]);
+    syncStyleControlsFromSelection();
+    updateMeta();
+    renderOverlay();
+  }
+}
+
+function onMarqueeWindowUp(event) {
+  if (!state.drag || state.drag.kind !== 'marquee' || state.drag.pointerId !== event.pointerId) return;
+  finishDrag(event);
+}
+
+function beginMarquee(event) {
+  event.preventDefault();
+  if (state.editingTextId) {
+    closeCanvasTextEditor();
+  }
+  const start = getCanvasCoords(event, { applySnap: false, clamp: false });
+  state.vertexEditMode = false;
+  const baseIds = event.shiftKey ? [...state.selectedIds] : [];
+  if (!event.shiftKey) clearSelection();
+  state.drag = {
+    kind: 'marquee',
+    pointerId: event.pointerId,
+    start,
+    curr: start,
+    startClient: { x: event.clientX, y: event.clientY },
+    currClient: { x: event.clientX, y: event.clientY },
+    baseIds,
+    moved: false,
+  };
+  hideStageMarquee();
+  window.addEventListener('pointermove', onMarqueeWindowMove);
+  window.addEventListener('pointerup', onMarqueeWindowUp);
+  window.addEventListener('pointercancel', onMarqueeWindowUp);
+  syncStyleControlsFromSelection();
+  updateMeta();
+  renderOverlay();
+}
+
+canvasStageEl.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || state.mode === 'custom') return;
+  const target = event.target;
+  if (sketchFrameEl.contains(target)) return;
+  if (target?.closest?.('button, input, select, textarea, a, [role="button"], .pen-draft-bar, .custom-banner')) {
+    return;
+  }
+  if (state.editingTextId) {
+    closeCanvasTextEditor();
+  }
+  if (state.tool === 'select') {
+    beginMarquee(event);
+    return;
+  }
+  if (state.tool !== 'pen' && state.selectedIds.length > 0) {
+    clearSelection();
+    syncStyleControlsFromSelection();
+    updateMeta();
+    renderOverlay();
+  }
+});
 
 overlayEl.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || state.mode === 'custom') return;
@@ -1714,7 +1834,6 @@ overlayEl.addEventListener('pointerdown', (event) => {
     return;
   }
 
-  overlayEl.setPointerCapture(event.pointerId);
   const pt = getCanvasCoords(event, {
     applySnap: state.tool !== 'select' && state.tool !== 'pencil' && state.tool !== 'brush',
   });
@@ -1722,23 +1841,11 @@ overlayEl.addEventListener('pointerdown', (event) => {
   if (state.tool === 'select') {
     const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
     if (!hit) {
-      // Begin marquee box selection on empty canvas
-      state.vertexEditMode = false;
-      const baseIds = event.shiftKey ? [...state.selectedIds] : [];
-      if (!event.shiftKey) state.selectedIds = [];
-      state.drag = {
-        kind: 'marquee',
-        pointerId: event.pointerId,
-        start: pt,
-        curr: pt,
-        baseIds,
-        moved: false,
-      };
-      syncStyleControlsFromSelection();
-      updateMeta();
-      renderOverlay();
+      // Begin marquee box selection (window-tracked so it works seamlessly across canvas bounds)
+      beginMarquee(event);
       return;
     }
+    overlayEl.setPointerCapture(event.pointerId);
 
     state.altPressed = Boolean(event.altKey);
     const keyCandidateId =
@@ -1790,6 +1897,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
   }
 
   if (state.tool === 'text') {
+    overlayEl.setPointerCapture(event.pointerId);
     event.preventDefault();
     const style = currentStyleForTool('text');
     const shape = {
@@ -1821,6 +1929,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
   }
 
   const style = currentStyleForTool(state.tool);
+  overlayEl.setPointerCapture(event.pointerId);
   const now = performance.now();
   const points =
     state.tool === 'pencil'
@@ -2030,26 +2139,7 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (state.drag.kind === 'marquee') {
-    state.drag.curr = rawPt;
-    const box = {
-      x: Math.min(state.drag.start.x, rawPt.x),
-      y: Math.min(state.drag.start.y, rawPt.y),
-      w: Math.abs(rawPt.x - state.drag.start.x),
-      h: Math.abs(rawPt.y - state.drag.start.y),
-    };
-    if (box.w > 2 || box.h > 2) {
-      state.drag.moved = true;
-      const hitIds = expandIdsWithGroups(
-        getActiveShapes(),
-        getActiveShapes()
-          .filter((s) => !s.hidden && !s.locked && boundsIntersect(getShapeBounds(s), box))
-          .map((s) => s.id)
-      );
-      setSelection([...state.drag.baseIds, ...hitIds]);
-      syncStyleControlsFromSelection();
-      updateMeta();
-    }
-    renderOverlay();
+    // Handled by window-level pointermove listener for smooth tracking outside the canvas frame
     return;
   }
 
@@ -2164,6 +2254,11 @@ function finishDrag(event) {
   }
 
   if (drag.kind === 'marquee') {
+    detachMarqueeWindowListeners();
+    hideStageMarquee();
+    if (event?.type === 'pointercancel') {
+      setSelection(drag.baseIds || []);
+    }
     syncStyleControlsFromSelection();
     updateMeta();
     renderOverlay();
@@ -4287,6 +4382,12 @@ window.addEventListener('keydown', (event) => {
             guide.pos = state.drag.origPos;
           }
           renderGuidesList();
+        } else if (state.drag.kind === 'marquee') {
+          detachMarqueeWindowListeners();
+          hideStageMarquee();
+          setSelection(state.drag.baseIds || []);
+          syncStyleControlsFromSelection();
+          updateMeta();
         }
         state.drag = null;
         state.guides = { x: null, y: null };
@@ -4325,6 +4426,12 @@ window.addEventListener('keyup', (event) => {
 
 window.addEventListener('blur', () => {
   if (state.altPressed) setActiveDragAlt(false);
+  if (state.drag?.kind === 'marquee') {
+    detachMarqueeWindowListeners();
+    hideStageMarquee();
+    state.drag = null;
+    renderOverlay();
+  }
 });
 
 // ── Resizable Split Divider ──────────────────────────────────────
