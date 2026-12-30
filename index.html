@@ -622,16 +622,34 @@
                       </label>
                     </div>
                     <div class="inspector-row">
-                      <span class="inspector-sublabel">Align</span>
+                      <span class="inspector-sublabel">Text align</span>
                       <div class="text-align-strip" role="group" aria-label="Text alignment">
-                        <button type="button" class="align-btn text-align-btn" data-text-align="left" title="Align text left" aria-label="Align text left">L</button>
-                        <button type="button" class="align-btn text-align-btn" data-text-align="center" title="Align text center" aria-label="Align text center">C</button>
-                        <button type="button" class="align-btn text-align-btn" data-text-align="right" title="Align text right" aria-label="Align text right">R</button>
+                        <button type="button" class="align-btn text-align-btn" data-text-align="left" title="Align text left" aria-label="Align text left">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="21" x2="3" y1="6" y2="6" />
+                            <line x1="15" x2="3" y1="12" y2="12" />
+                            <line x1="17" x2="3" y1="18" y2="18" />
+                          </svg>
+                        </button>
+                        <button type="button" class="align-btn text-align-btn" data-text-align="center" title="Align text center" aria-label="Align text center">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="21" x2="3" y1="6" y2="6" />
+                            <line x1="17" x2="7" y1="12" y2="12" />
+                            <line x1="19" x2="5" y1="18" y2="18" />
+                          </svg>
+                        </button>
+                        <button type="button" class="align-btn text-align-btn" data-text-align="right" title="Align text right" aria-label="Align text right">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="21" x2="3" y1="6" y2="6" />
+                            <line x1="21" x2="9" y1="12" y2="12" />
+                            <line x1="21" x2="7" y1="18" y2="18" />
+                          </svg>
+                        </button>
                       </div>
                     </div>
-                    <div class="action-grid-2">
-                      <button type="button" id="btn-text-to-shapes" class="insp-btn" title="Convert text into editable vector letter shapes">To Shapes</button>
-                      <button type="button" id="btn-outline-font" class="insp-btn" title="Load a .ttf, .otf, or .woff font for shape conversion">Font file</button>
+                    <div class="text-outline-actions">
+                      <button type="button" id="btn-text-to-shapes" class="insp-btn" title="Convert text into editable vector letter shapes">Convert to shapes</button>
+                      <button type="button" id="btn-outline-font" class="insp-btn" title="Load a .ttf, .otf, or .woff font for shape conversion">Load custom font file</button>
                     </div>
                     <input type="file" id="outline-font-input" accept=".ttf,.otf,.woff" hidden />
                     <p id="outline-font-note" class="align-key-hint" hidden></p>

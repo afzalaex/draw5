@@ -1772,6 +1772,19 @@ html.is-generative .inspector-footer {
   color: var(--color-text);
 }
 
+.text-outline-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.text-outline-actions .insp-btn {
+  width: 100%;
+}
+
 .fill-mode-strip {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
