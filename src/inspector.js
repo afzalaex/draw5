@@ -107,6 +107,7 @@ export function createInspectorController({
   renderOverlay,
 }) {
   const inspectorEl = document.getElementById('inspector');
+  const inspectorDividerEl = document.getElementById('inspector-divider');
   const inspectorBackdropEl = document.getElementById('inspector-backdrop');
   const btnToggleInspector = document.getElementById('btn-toggle-inspector');
   const inspectorCloseBtn = document.getElementById('inspector-close-btn');
@@ -183,6 +184,9 @@ export function createInspectorController({
   function syncInspectorVisibility() {
     const isNarrow = window.innerWidth <= 960;
     inspectorEl.hidden = !state.inspectorOpen;
+    if (inspectorDividerEl) {
+      inspectorDividerEl.hidden = !state.inspectorOpen || isNarrow;
+    }
     if (btnToggleInspector) {
       btnToggleInspector.setAttribute('aria-expanded', String(state.inspectorOpen));
       btnToggleInspector.setAttribute('aria-pressed', String(state.inspectorOpen));

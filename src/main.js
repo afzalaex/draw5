@@ -190,6 +190,7 @@ const TOOL_HINTS = {
 const appShellEl = document.getElementById('app');
 const workspaceEl = document.getElementById('workspace');
 const splitDividerEl = document.getElementById('split-divider');
+const inspectorDividerEl = document.getElementById('inspector-divider');
 const canvasStageEl = document.getElementById('canvas-stage');
 const rulerCornerEl = document.getElementById('ruler-corner');
 const rulerTopEl = document.getElementById('ruler-top');
@@ -4790,6 +4791,64 @@ function stopResize() {
 
 splitDividerEl.addEventListener('pointerup', stopResize);
 splitDividerEl.addEventListener('pointercancel', stopResize);
+
+// ── Resizable Inspector (Edit Panel) Divider ─────────────────────
+const INSPECTOR_WIDTH_KEY = 'draw5:inspector-w';
+const DEFAULT_INSPECTOR_W = 224;
+let resizingInspector = false;
+
+function setInspectorWidth(px, persist = false) {
+  const clamped = Math.round(Math.max(180, Math.min(460, px)));
+  document.documentElement.style.setProperty('--inspector-w', `${clamped}px`);
+  if (persist) {
+    try {
+      localStorage.setItem(INSPECTOR_WIDTH_KEY, String(clamped));
+    } catch (_) {}
+  }
+  return clamped;
+}
+
+try {
+  const savedInspectorW = Number(localStorage.getItem(INSPECTOR_WIDTH_KEY));
+  if (Number.isFinite(savedInspectorW) && savedInspectorW >= 180) {
+    setInspectorWidth(savedInspectorW, false);
+  }
+} catch (_) {}
+
+if (inspectorDividerEl) {
+  inspectorDividerEl.addEventListener('pointerdown', (event) => {
+    if (window.innerWidth <= 960) return;
+    resizingInspector = true;
+    inspectorDividerEl.classList.add('dragging');
+    inspectorDividerEl.setPointerCapture(event.pointerId);
+  });
+
+  inspectorDividerEl.addEventListener('pointermove', (event) => {
+    if (!resizingInspector) return;
+    const parentEl = inspectorDividerEl.parentElement;
+    const rect = parentEl ? parentEl.getBoundingClientRect() : workspaceEl.getBoundingClientRect();
+    const maxW = Math.min(460, Math.max(220, rect.width - 200));
+    const nextW = Math.max(180, Math.min(maxW, event.clientX - rect.left));
+    setInspectorWidth(nextW, false);
+    fitSketchFrame();
+  });
+
+  const stopInspectorResize = () => {
+    if (!resizingInspector) return;
+    resizingInspector = false;
+    inspectorDividerEl.classList.remove('dragging');
+    const cur = parseFloat(document.documentElement.style.getPropertyValue('--inspector-w')) || DEFAULT_INSPECTOR_W;
+    setInspectorWidth(cur, true);
+  };
+
+  inspectorDividerEl.addEventListener('pointerup', stopInspectorResize);
+  inspectorDividerEl.addEventListener('pointercancel', stopInspectorResize);
+
+  inspectorDividerEl.addEventListener('dblclick', () => {
+    setInspectorWidth(DEFAULT_INSPECTOR_W, true);
+    fitSketchFrame();
+  });
+}
 
 const resizeObserver = new ResizeObserver(() => fitSketchFrame());
 resizeObserver.observe(canvasStageEl);

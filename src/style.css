@@ -1014,13 +1014,39 @@ input[type='range']::-moz-range-thumb {
 
 /* ── Inspector Sidebar ──────────────────────────────────────────── */
 .inspector {
-  width: 224px;
+  width: var(--inspector-w, 224px);
   flex-shrink: 0;
   background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.inspector-divider {
+  position: relative;
+  width: 1px;
+  flex-shrink: 0;
+  background: var(--color-border);
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 14;
+  transition: background-color 110ms ease;
+}
+
+.inspector-divider::after {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+}
+
+@media (hover: hover) {
+  .inspector-divider:hover {
+    background: var(--color-accent);
+  }
+}
+
+.inspector-divider.dragging {
+  background: var(--color-accent);
 }
 
 .inspector-drawer-head {
@@ -3424,6 +3450,10 @@ kbd {
     width: min(260px, 82vw);
     border-right: 1px solid var(--color-border-strong);
     box-shadow: 10px 0 32px rgba(0, 0, 0, 0.5);
+  }
+
+  .inspector-divider {
+    display: none;
   }
 
   [data-theme='light'] .inspector {
