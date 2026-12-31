@@ -1532,6 +1532,88 @@ html.is-generative .inspector-footer {
   cursor: not-allowed;
 }
 
+.guides-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.section-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .section-collapse-btn:hover {
+    color: var(--color-text);
+  }
+}
+
+.collapse-chevron {
+  transition: transform 120ms ease;
+}
+
+.section-collapse-btn[aria-expanded='false'] .collapse-chevron {
+  transform: rotate(-90deg);
+}
+
+.guides-grid-row {
+  display: flex;
+  width: 100%;
+}
+
+.guides-grid-row .mini-toggle {
+  padding: 0 6px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.guides-grid-row #btn-grid {
+  flex: 0 0 auto;
+}
+
+.guides-grid-row #grid-step {
+  flex: 0 0 72px;
+  padding: 0 3px 0 5px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.guides-grid-row #btn-snap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.guides-toggle-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.guides-toggle-grid .mini-toggle {
+  width: 100%;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.guides-snap-hint {
+  margin: -2px 0 0;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--color-text-muted);
+}
+
 .guides-block {
   display: flex;
   flex-direction: column;
@@ -3256,60 +3338,6 @@ kbd {
   }
 }
 
-@media (max-width: 1440px) {
-  .style-bar {
-    gap: 4px 6px;
-    padding: 4px 10px;
-  }
-
-  .style-group {
-    gap: 4px 6px;
-  }
-
-  .style-group-tight {
-    gap: 2px;
-  }
-
-  .style-group-tight .icon-btn {
-    width: 24px;
-    height: 24px;
-  }
-
-  .swatch-control,
-  .weight-control {
-    gap: 4px;
-  }
-
-  .style-bar-hex {
-    width: 58px;
-    padding: 0 4px;
-    font-size: 10.5px;
-  }
-
-  .weight-control input[type='range'] {
-    width: 42px;
-  }
-
-  .style-bar .mini-toggle {
-    padding: 0 6px;
-    font-size: 10.5px;
-  }
-
-  .style-bar .mini-select {
-    padding: 0 3px 0 4px;
-    font-size: 10.5px;
-  }
-
-  #btn-guides span {
-    display: none;
-  }
-
-  #btn-guides {
-    width: 26px;
-    padding: 0;
-  }
-}
-
 @media (max-width: 1180px) {
   #tool-hint {
     display: none;
@@ -3338,15 +3366,6 @@ kbd {
 @media (max-width: 1080px) {
   .editor-meta {
     display: none;
-  }
-
-  #btn-guides span {
-    display: none;
-  }
-
-  #btn-guides {
-    width: 26px;
-    padding: 0;
   }
 }
 

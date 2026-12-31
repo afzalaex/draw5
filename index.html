@@ -288,37 +288,6 @@
                 <span class="swatch-label">Inner %</span>
                 <input type="number" id="star-inner" min="10" max="90" step="5" value="45" aria-label="Star inner radius percent" />
               </label>
-
-              <div class="mini-toggle-group" role="group" aria-label="Grid and grid snap">
-                <button type="button" id="btn-grid" class="mini-toggle" aria-pressed="false" title="Show grid overlay">
-                  Grid
-                </button>
-                <select id="grid-step" class="mini-select" aria-label="Grid step size" title="Grid step size">
-                  <option value="10">10 px</option>
-                  <option value="20" selected>20 px</option>
-                  <option value="40">40 px</option>
-                  <option value="50">50 px</option>
-                </select>
-                <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap shapes and moves to the grid step (takes priority over Smart guides)">
-                  Snap grid
-                </button>
-              </div>
-              <button type="button" id="btn-smart-guides" class="mini-toggle" aria-pressed="true" title="Show Illustrator-style anchor, center, path, intersect, and spacing guides (hold Ctrl/Cmd while dragging to bypass)">
-                Smart guides
-              </button>
-              <button type="button" id="btn-guides" class="mini-toggle mini-toggle-icon" aria-pressed="true" title="Hide manual ruler guides (Alt+drag a guide to duplicate)">
-                <svg class="icon-eye-open" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-                <svg class="icon-eye-closed" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
-                  <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
-                  <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
-                  <path d="m2 2 20 20" />
-                </svg>
-                <span>Guides</span>
-              </button>
             </div>
 
             <div class="style-group style-group-tight">
@@ -387,94 +356,6 @@
                       <input type="color" id="bg-color" value="#000000" aria-label="Background color picker" />
                       <input type="text" id="bg-hex" class="hex-input" value="#000000" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Background hex color" title="Type or paste hex color (e.g. #1a1a1a)" />
                     </div>
-                  </div>
-
-                  <div class="guides-block">
-                    <div class="inspector-row">
-                      <span class="field-label">Guides</span>
-                      <div class="guides-head-actions">
-                        <button type="button" id="btn-select-all-guides" class="text-btn" hidden>All</button>
-                        <button type="button" id="btn-clear-guides" class="text-btn" hidden>Clear</button>
-                      </div>
-                    </div>
-                    <div class="action-grid-2">
-                      <button type="button" id="btn-add-v-guide" class="insp-btn" title="Add vertical guide line">+ Vertical</button>
-                      <button type="button" id="btn-add-h-guide" class="insp-btn" title="Add horizontal guide line">+ Horizontal</button>
-                    </div>
-                    <div id="guides-list" class="guides-list"></div>
-                    <div id="guides-align-panel" class="guides-align-panel" hidden>
-                      <div class="align-header-row">
-                        <span class="inspector-sublabel">Align guides</span>
-                        <select id="guide-align-to" class="mini-select align-to-select" aria-label="Guide align target">
-                          <option value="canvas">Canvas</option>
-                          <option value="objects">Objects</option>
-                          <option value="key">Key guide</option>
-                        </select>
-                      </div>
-                      <p id="guide-key-hint" class="align-key-hint" hidden></p>
-                      <div class="align-strip">
-                        <button type="button" class="align-btn guide-align-btn" data-guide-align="left" title="Align vertical guide(s) left" aria-label="Align vertical guides left">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect width="9" height="5" x="7" y="5" />
-                            <rect width="13" height="5" x="7" y="14" />
-                            <path d="M3 2v20" />
-                          </svg>
-                        </button>
-                        <button type="button" class="align-btn guide-align-btn" data-guide-align="centerX" title="Align vertical guide(s) center X" aria-label="Align vertical guides horizontal center">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect width="10" height="5" x="7" y="5" />
-                            <rect width="16" height="5" x="4" y="14" />
-                            <path d="M12 2v3" />
-                            <path d="M12 10v4" />
-                            <path d="M12 19v3" />
-                          </svg>
-                        </button>
-                        <button type="button" class="align-btn guide-align-btn" data-guide-align="right" title="Align vertical guide(s) right" aria-label="Align vertical guides right">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect width="9" height="5" x="8" y="5" />
-                            <rect width="13" height="5" x="4" y="14" />
-                            <path d="M21 2v20" />
-                          </svg>
-                        </button>
-                        <button type="button" class="align-btn guide-align-btn" data-guide-align="top" title="Align horizontal guide(s) top" aria-label="Align horizontal guides top">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect width="5" height="9" x="5" y="7" />
-                            <rect width="5" height="13" x="14" y="7" />
-                            <path d="M2 3h20" />
-                          </svg>
-                        </button>
-                        <button type="button" class="align-btn guide-align-btn" data-guide-align="centerY" title="Align horizontal guide(s) center Y" aria-label="Align horizontal guides vertical center">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect width="5" height="10" x="5" y="7" />
-                            <rect width="5" height="16" x="14" y="4" />
-                            <path d="M2 12h3" />
-                            <path d="M10 12h4" />
-                            <path d="M19 12h3" />
-                          </svg>
-                        </button>
-                        <button type="button" class="align-btn guide-align-btn" data-guide-align="bottom" title="Align horizontal guide(s) bottom" aria-label="Align horizontal guides bottom">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect width="5" height="9" x="5" y="8" />
-                            <rect width="5" height="13" x="14" y="4" />
-                            <path d="M2 21h20" />
-                          </svg>
-                        </button>
-                      </div>
-                      <div class="distribute-block">
-                        <div class="align-header-row">
-                          <span class="inspector-sublabel">Distribute</span>
-                          <label class="gap-field" title="Optional exact spacing between guides in px (leave blank for even auto-distribution)">
-                            <span>Gap</span>
-                            <input type="number" id="guide-gap" min="0" step="1" placeholder="auto" aria-label="Guide distribution gap in pixels" />
-                          </label>
-                        </div>
-                        <div class="action-grid-2">
-                          <button type="button" class="insp-btn guide-dist-btn" data-guide-distribute="x" title="Distribute vertical guides horizontally">Space V</button>
-                          <button type="button" class="insp-btn guide-dist-btn" data-guide-distribute="y" title="Distribute horizontal guides vertically">Space H</button>
-                        </div>
-                      </div>
-                    </div>
-
                   </div>
                 </div>
 
@@ -897,6 +778,137 @@
                       <button type="button" id="insp-backward" class="insp-btn" title="Send backward ([)">Backward</button>
                       <button type="button" id="insp-dup" class="insp-btn" title="Duplicate (Ctrl/Cmd+D)">Duplicate</button>
                       <button type="button" id="insp-del" class="insp-btn insp-btn-danger" title="Delete (Del)">Delete</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="inspector-section" id="inspector-guides-section">
+                  <div class="inspector-head guides-section-head">
+                    <button type="button" id="btn-toggle-guides-panel" class="section-collapse-btn" aria-expanded="true" aria-controls="inspector-guides-body">
+                      <svg class="collapse-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                      <span>Guides &amp; Snap</span>
+                    </button>
+                    <div class="guides-head-actions">
+                      <button type="button" id="btn-select-all-guides" class="text-btn" hidden>All</button>
+                      <button type="button" id="btn-clear-guides" class="text-btn" hidden>Clear</button>
+                    </div>
+                  </div>
+                  <div id="inspector-guides-body" class="guides-panel-body">
+                    <div class="mini-toggle-group guides-grid-row" role="group" aria-label="Grid and grid snap">
+                      <button type="button" id="btn-grid" class="mini-toggle" aria-pressed="false" title="Show grid overlay">
+                        Grid
+                      </button>
+                      <select id="grid-step" class="mini-select" aria-label="Grid step size" title="Grid step size">
+                        <option value="10">10 px</option>
+                        <option value="20" selected>20 px</option>
+                        <option value="40">40 px</option>
+                        <option value="50">50 px</option>
+                      </select>
+                      <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap shapes and moves to the grid step (takes priority over Smart guides)">
+                        Snap grid
+                      </button>
+                    </div>
+                    <div class="guides-toggle-grid">
+                      <button type="button" id="btn-smart-guides" class="mini-toggle" aria-pressed="true" title="Show Illustrator-style anchor, center, path, intersect, and spacing guides (hold Ctrl/Cmd while dragging to bypass)">
+                        Smart guides
+                      </button>
+                      <button type="button" id="btn-guides" class="mini-toggle mini-toggle-icon" aria-pressed="true" title="Hide manual ruler guides (Alt+drag a guide to duplicate)">
+                        <svg class="icon-eye-open" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                        <svg class="icon-eye-closed" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+                          <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                          <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+                          <path d="m2 2 20 20" />
+                        </svg>
+                        <span>Ruler guides</span>
+                      </button>
+                    </div>
+                    <p id="guides-snap-hint" class="guides-snap-hint">Ctrl/Cmd + Drag bypasses snap</p>
+
+                    <div class="guides-block">
+                      <span class="inspector-sublabel">Manual guides</span>
+                      <div class="action-grid-2">
+                        <button type="button" id="btn-add-v-guide" class="insp-btn" title="Add vertical guide line">+ Vertical</button>
+                        <button type="button" id="btn-add-h-guide" class="insp-btn" title="Add horizontal guide line">+ Horizontal</button>
+                      </div>
+                      <div id="guides-list" class="guides-list"></div>
+                      <div id="guides-align-panel" class="guides-align-panel" hidden>
+                        <div class="align-header-row">
+                          <span class="inspector-sublabel">Align guides</span>
+                          <select id="guide-align-to" class="mini-select align-to-select" aria-label="Guide align target">
+                            <option value="canvas">Canvas</option>
+                            <option value="objects">Objects</option>
+                            <option value="key">Key guide</option>
+                          </select>
+                        </div>
+                        <p id="guide-key-hint" class="align-key-hint" hidden></p>
+                        <div class="align-strip">
+                          <button type="button" class="align-btn guide-align-btn" data-guide-align="left" title="Align vertical guide(s) left" aria-label="Align vertical guides left">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <rect width="9" height="5" x="7" y="5" />
+                              <rect width="13" height="5" x="7" y="14" />
+                              <path d="M3 2v20" />
+                            </svg>
+                          </button>
+                          <button type="button" class="align-btn guide-align-btn" data-guide-align="centerX" title="Align vertical guide(s) center X" aria-label="Align vertical guides horizontal center">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <rect width="10" height="5" x="7" y="5" />
+                              <rect width="16" height="5" x="4" y="14" />
+                              <path d="M12 2v3" />
+                              <path d="M12 10v4" />
+                              <path d="M12 19v3" />
+                            </svg>
+                          </button>
+                          <button type="button" class="align-btn guide-align-btn" data-guide-align="right" title="Align vertical guide(s) right" aria-label="Align vertical guides right">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <rect width="9" height="5" x="8" y="5" />
+                              <rect width="13" height="5" x="4" y="14" />
+                              <path d="M21 2v20" />
+                            </svg>
+                          </button>
+                          <button type="button" class="align-btn guide-align-btn" data-guide-align="top" title="Align horizontal guide(s) top" aria-label="Align horizontal guides top">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <rect width="5" height="9" x="5" y="7" />
+                              <rect width="5" height="13" x="14" y="7" />
+                              <path d="M2 3h20" />
+                            </svg>
+                          </button>
+                          <button type="button" class="align-btn guide-align-btn" data-guide-align="centerY" title="Align horizontal guide(s) center Y" aria-label="Align horizontal guides vertical center">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <rect width="5" height="10" x="5" y="7" />
+                              <rect width="5" height="16" x="14" y="4" />
+                              <path d="M2 12h3" />
+                              <path d="M10 12h4" />
+                              <path d="M19 12h3" />
+                            </svg>
+                          </button>
+                          <button type="button" class="align-btn guide-align-btn" data-guide-align="bottom" title="Align horizontal guide(s) bottom" aria-label="Align horizontal guides bottom">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <rect width="5" height="9" x="5" y="8" />
+                              <rect width="5" height="13" x="14" y="4" />
+                              <path d="M2 21h20" />
+                            </svg>
+                          </button>
+                        </div>
+                        <div class="distribute-block">
+                          <div class="align-header-row">
+                            <span class="inspector-sublabel">Distribute</span>
+                            <label class="gap-field" title="Optional exact spacing between guides in px (leave blank for even auto-distribution)">
+                              <span>Gap</span>
+                              <input type="number" id="guide-gap" min="0" step="1" placeholder="auto" aria-label="Guide distribution gap in pixels" />
+                            </label>
+                          </div>
+                          <div class="action-grid-2">
+                            <button type="button" class="insp-btn guide-dist-btn" data-guide-distribute="x" title="Distribute vertical guides horizontally">Space V</button>
+                            <button type="button" class="insp-btn guide-dist-btn" data-guide-distribute="y" title="Distribute horizontal guides vertically">Space H</button>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>

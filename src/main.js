@@ -236,6 +236,9 @@ const btnGrid = document.getElementById('btn-grid');
 const btnSnap = document.getElementById('btn-snap');
 const btnSmartGuides = document.getElementById('btn-smart-guides');
 const btnGuides = document.getElementById('btn-guides');
+const btnToggleGuidesPanel = document.getElementById('btn-toggle-guides-panel');
+const inspectorGuidesBody = document.getElementById('inspector-guides-body');
+const guidesSnapHintEl = document.getElementById('guides-snap-hint');
 const btnAddVGuide = document.getElementById('btn-add-v-guide');
 const btnAddHGuide = document.getElementById('btn-add-h-guide');
 const btnClearGuides = document.getElementById('btn-clear-guides');
@@ -2702,9 +2705,25 @@ btnGrid.addEventListener('click', () => {
   renderOverlay();
 });
 
+function syncSnapHint() {
+  if (!guidesSnapHintEl) return;
+  guidesSnapHintEl.textContent = state.snapToGrid
+    ? 'Grid snap overrides Smart guides'
+    : 'Ctrl/Cmd + Drag bypasses snap';
+}
+
+if (btnToggleGuidesPanel && inspectorGuidesBody) {
+  btnToggleGuidesPanel.addEventListener('click', () => {
+    const isOpen = btnToggleGuidesPanel.getAttribute('aria-expanded') !== 'false';
+    btnToggleGuidesPanel.setAttribute('aria-expanded', String(!isOpen));
+    inspectorGuidesBody.hidden = isOpen;
+  });
+}
+
 btnSnap.addEventListener('click', () => {
   state.snapToGrid = !state.snapToGrid;
   btnSnap.setAttribute('aria-pressed', String(state.snapToGrid));
+  syncSnapHint();
 });
 
 function syncSmartGuidesButton() {
@@ -2734,8 +2753,7 @@ function syncGuidesButton() {
 
 btnGuides.addEventListener('click', () => {
   state.showGuides = !state.showGuides;
-  syncSmartGuidesButton();
-syncGuidesButton();
+  syncGuidesButton();
   persistState();
   renderOverlay();
 });
@@ -2755,8 +2773,7 @@ function addUserGuide(axis) {
     if (candidate > 20 && candidate < limit - 20) pos = candidate;
   }
   state.showGuides = true;
-  syncSmartGuidesButton();
-syncGuidesButton();
+  syncGuidesButton();
   state.userGuides.push({ id: createUniqueGuideId(state.userGuides), axis, pos });
   persistState();
   renderGuidesList();
@@ -4830,6 +4847,7 @@ svgPaneEl.hidden = !state.svgOpen;
 btnToggleSvg.setAttribute('aria-pressed', String(state.svgOpen));
 syncSmartGuidesButton();
 syncGuidesButton();
+syncSnapHint();
 applyTheme(state.theme);
 syncInspectorVisibility();
 updateHistoryButtons();
