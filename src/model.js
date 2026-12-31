@@ -142,6 +142,321 @@ export function formatCssGradient(g, overrideAngle) {
   return `linear-gradient(${roundNum(ang + 90, 0)}deg, ${stopStr})`;
 }
 
+export const BEZIER_CIRCLE_K = (4 * (Math.SQRT2 - 1)) / 3;
+
+function cloneHandleEntry(h) {
+  if (!h || (!h.in && !h.out)) return null;
+  return {
+    in: h.in ? [h.in[0], h.in[1]] : null,
+    out: h.out ? [h.out[0], h.out[1]] : null,
+  };
+}
+
+export function cloneHandleList(list) {
+  if (!Array.isArray(list)) return undefined;
+  return list.map(cloneHandleEntry);
+}
+
+export function hasBezierHandles(handles) {
+  if (!Array.isArray(handles)) return false;
+  for (const h of handles) {
+    if (h && (h.in || h.out)) return true;
+  }
+  return false;
+}
+
+export function pathHasCurves(shape) {
+  if (!shape || shape.type !== 'path') return false;
+  if (hasBezierHandles(shape.handles)) return true;
+  if (Array.isArray(shape.contourHandles)) {
+    for (const ch of shape.contourHandles) {
+      if (hasBezierHandles(ch)) return true;
+    }
+  }
+  return false;
+}
+
+export function cleanHandlesList(list, expectedLen) {
+  if (!Array.isArray(list) || !hasBezierHandles(list)) return undefined;
+  const out = [];
+  for (let i = 0; i < expectedLen; i++) {
+    out.push(cloneHandleEntry(list[i]));
+  }
+  return hasBezierHandles(out) ? out : undefined;
+}
+
+export function cleanContourHandles(contourHandles, contours) {
+  if (!Array.isArray(contourHandles) || !Array.isArray(contours)) return undefined;
+  const out = contours.map((c, i) => cleanHandlesList(contourHandles[i], c.length) || null);
+  return out.some(Boolean) ? out : undefined;
+}
+
+function translateHandleList(list, rx, ry) {
+  if (!Array.isArray(list)) return undefined;
+  return list.map((h) => {
+    if (!h || (!h.in && !h.out)) return null;
+    return {
+      in: h.in ? [roundNum(h.in[0] + rx), roundNum(h.in[1] + ry)] : null,
+      out: h.out ? [roundNum(h.out[0] + rx), roundNum(h.out[1] + ry)] : null,
+    };
+  });
+}
+
+function rotateHandleList(list, px, py, delta) {
+  if (!Array.isArray(list)) return undefined;
+  return list.map((h) => {
+    if (!h || (!h.in && !h.out)) return null;
+    const rotPt = (pt) => {
+      const [nx, ny] = rotatePoint(pt[0], pt[1], px, py, delta);
+      return [roundNum(nx, 1), roundNum(ny, 1)];
+    };
+    return {
+      in: h.in ? rotPt(h.in) : null,
+      out: h.out ? rotPt(h.out) : null,
+    };
+  });
+}
+
+function scaleHandleList(list, px, py, sx, sy) {
+  if (!Array.isArray(list)) return undefined;
+  return list.map((h) => {
+    if (!h || (!h.in && !h.out)) return null;
+    const sclPt = (pt) => [roundNum(px + (pt[0] - px) * sx, 1), roundNum(py + (pt[1] - py) * sy, 1)];
+    return {
+      in: h.in ? sclPt(h.in) : null,
+      out: h.out ? sclPt(h.out) : null,
+    };
+  });
+}
+
+export function sampleCubicBezier(p0, c1, c2, p3, steps = 16) {
+  const out = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const uu = u * u;
+    const tt = t * t;
+    const uuu = uu * u;
+    const ttt = tt * t;
+    out.push([
+      uuu * p0[0] + 3 * uu * t * c1[0] + 3 * u * tt * c2[0] + ttt * p3[0],
+      uuu * p0[1] + 3 * uu * t * c1[1] + 3 * u * tt * c2[1] + ttt * p3[1],
+    ]);
+  }
+  return out;
+}
+
+export function splitCubicBezier(p0, c1, c2, p3, t = 0.5) {
+  const lerp = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const p01 = lerp(p0, c1);
+  const p12 = lerp(c1, c2);
+  const p23 = lerp(c2, p3);
+  const p012 = lerp(p01, p12);
+  const p123 = lerp(p12, p23);
+  const mid = lerp(p012, p123);
+  return {
+    leftOut: [roundNum(p01[0], 1), roundNum(p01[1], 1)],
+    midIn: [roundNum(p012[0], 1), roundNum(p012[1], 1)],
+    mid: [roundNum(mid[0], 1), roundNum(mid[1], 1)],
+    midOut: [roundNum(p123[0], 1), roundNum(p123[1], 1)],
+    rightIn: [roundNum(p23[0], 1), roundNum(p23[1], 1)],
+  };
+}
+
+export function flattenPathContour(points, handles = null, closed = true, steps = 16) {
+  if (!points || points.length === 0) return [];
+  if (!hasBezierHandles(handles) || points.length < 2) return points.map(([x, y]) => [x, y]);
+  const out = [[points[0][0], points[0][1]]];
+  const segCount = closed ? points.length : points.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const nextIdx = (i + 1) % points.length;
+    const p0 = points[i];
+    const p3 = points[nextIdx];
+    const h0 = handles[i];
+    const h1 = handles[nextIdx];
+    if (h0?.out || h1?.in) {
+      const c1 = h0?.out || p0;
+      const c2 = h1?.in || p3;
+      const sampled = sampleCubicBezier(p0, c1, c2, p3, steps);
+      if (closed && i === segCount - 1) {
+        sampled.pop();
+      }
+      for (const pt of sampled) out.push(pt);
+    } else if (!(closed && i === segCount - 1)) {
+      out.push([p3[0], p3[1]]);
+    }
+  }
+  return out;
+}
+
+export function ellipseOrCircleToBezierPath(shape) {
+  if (!shape || (shape.type !== 'circle' && shape.type !== 'ellipse')) return shape;
+  const cx = Number(shape.x) || 0;
+  const cy = Number(shape.y) || 0;
+  const rx = shape.type === 'circle' ? Math.max(1, (Number(shape.d) || 2) / 2) : Math.max(1, (Number(shape.w) || 2) / 2);
+  const ry = shape.type === 'circle' ? rx : Math.max(1, (Number(shape.h) || 2) / 2);
+  const rot = Number(shape.rotation) || 0;
+  const kx = rx * BEZIER_CIRCLE_K;
+  const ky = ry * BEZIER_CIRCLE_K;
+
+  const xf = (x, y) => {
+    const [wx, wy] = rot ? rotatePoint(x, y, cx, cy, rot) : [x, y];
+    return [roundNum(wx, 1), roundNum(wy, 1)];
+  };
+
+  const points = [
+    xf(cx, cy - ry),
+    xf(cx + rx, cy),
+    xf(cx, cy + ry),
+    xf(cx - rx, cy),
+  ];
+  const handles = [
+    { in: xf(cx - kx, cy - ry), out: xf(cx + kx, cy - ry) },
+    { in: xf(cx + rx, cy - ky), out: xf(cx + rx, cy + ky) },
+    { in: xf(cx + kx, cy + ry), out: xf(cx - kx, cy + ry) },
+    { in: xf(cx - rx, cy + ky), out: xf(cx - rx, cy - ky) },
+  ];
+
+  const out = {
+    ...cloneShape(shape),
+    type: 'path',
+    points,
+    handles,
+    closed: true,
+  };
+  delete out.x;
+  delete out.y;
+  delete out.d;
+  delete out.w;
+  delete out.h;
+  delete out.rotation;
+  return out;
+}
+
+export function computeSmoothHandleForVertex(points, closed, index) {
+  const n = points?.length || 0;
+  if (n < 2 || index < 0 || index >= n) return null;
+  const curr = points[index];
+  const hasPrev = closed || index > 0;
+  const hasNext = closed || index < n - 1;
+  const prev = hasPrev ? points[(index - 1 + n) % n] : null;
+  const next = hasNext ? points[(index + 1) % n] : null;
+  const ratio = n <= 4 ? 0.3905 : 1 / 3;
+
+  if (prev && next) {
+    let tx = next[0] - prev[0];
+    let ty = next[1] - prev[1];
+    let tLen = Math.hypot(tx, ty);
+    if (tLen < 1e-4) {
+      tx = next[0] - curr[0];
+      ty = next[1] - curr[1];
+      tLen = Math.hypot(tx, ty);
+    }
+    if (tLen < 1e-4) return null;
+    const ux = tx / tLen;
+    const uy = ty / tLen;
+    const dPrev = Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
+    const dNext = Math.hypot(next[0] - curr[0], next[1] - curr[1]);
+    const inLen = dPrev * ratio;
+    const outLen = dNext * ratio;
+    return {
+      in: inLen > 0.5 ? [roundNum(curr[0] - ux * inLen, 1), roundNum(curr[1] - uy * inLen, 1)] : null,
+      out: outLen > 0.5 ? [roundNum(curr[0] + ux * outLen, 1), roundNum(curr[1] + uy * outLen, 1)] : null,
+    };
+  }
+  if (next) {
+    const dNext = Math.hypot(next[0] - curr[0], next[1] - curr[1]);
+    if (dNext < 1.5) return null;
+    const ux = (next[0] - curr[0]) / dNext;
+    const uy = (next[1] - curr[1]) / dNext;
+    return {
+      in: null,
+      out: [roundNum(curr[0] + ux * dNext * ratio, 1), roundNum(curr[1] + uy * dNext * ratio, 1)],
+    };
+  }
+  if (prev) {
+    const dPrev = Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
+    if (dPrev < 1.5) return null;
+    const ux = (prev[0] - curr[0]) / dPrev;
+    const uy = (prev[1] - curr[1]) / dPrev;
+    return {
+      in: [roundNum(curr[0] + ux * dPrev * ratio, 1), roundNum(curr[1] + uy * dPrev * ratio, 1)],
+      out: null,
+    };
+  }
+  return null;
+}
+
+export function smoothPathShape(shape, contourIndex = -1, targetIndex = -1) {
+  if (!shape || shape.type !== 'path') return shape;
+  const out = cloneShape(shape);
+  const smoothRing = (pts, existingHandles, closed, vIdx) => {
+    const next = pts.map((_, i) => cloneHandleEntry(existingHandles?.[i]));
+    if (vIdx >= 0) {
+      next[vIdx] = computeSmoothHandleForVertex(pts, closed, vIdx);
+    } else {
+      for (let i = 0; i < pts.length; i++) {
+        next[i] = computeSmoothHandleForVertex(pts, closed, i);
+      }
+    }
+    return cleanHandlesList(next, pts.length);
+  };
+
+  if (targetIndex >= 0) {
+    if (contourIndex >= 0 && out.contours?.[contourIndex]) {
+      const ch = out.contourHandles ? out.contourHandles.slice() : out.contours.map(() => null);
+      ch[contourIndex] = smoothRing(out.contours[contourIndex], ch[contourIndex], true, targetIndex) || null;
+      const cleaned = cleanContourHandles(ch, out.contours);
+      if (cleaned) out.contourHandles = cleaned;
+      else delete out.contourHandles;
+    } else {
+      const nextH = smoothRing(out.points || [], out.handles, Boolean(out.closed), targetIndex);
+      if (nextH) out.handles = nextH;
+      else delete out.handles;
+    }
+    return out;
+  }
+
+  const nextOuter = smoothRing(out.points || [], out.handles, Boolean(out.closed), -1);
+  if (nextOuter) out.handles = nextOuter;
+  else delete out.handles;
+
+  if (out.contours?.length) {
+    const ch = out.contours.map((c, ci) => smoothRing(c, out.contourHandles?.[ci], true, -1) || null);
+    const cleaned = cleanContourHandles(ch, out.contours);
+    if (cleaned) out.contourHandles = cleaned;
+    else delete out.contourHandles;
+  }
+  return out;
+}
+
+export function cornerPathShape(shape, contourIndex = -1, targetIndex = -1) {
+  if (!shape || shape.type !== 'path') return shape;
+  const out = cloneShape(shape);
+  if (targetIndex >= 0) {
+    if (contourIndex >= 0 && out.contours?.[contourIndex]) {
+      if (out.contourHandles?.[contourIndex]) {
+        const next = cloneHandleList(out.contourHandles[contourIndex]);
+        if (targetIndex < next.length) next[targetIndex] = null;
+        out.contourHandles[contourIndex] = cleanHandlesList(next, out.contours[contourIndex].length) || null;
+        const cleaned = cleanContourHandles(out.contourHandles, out.contours);
+        if (cleaned) out.contourHandles = cleaned;
+        else delete out.contourHandles;
+      }
+    } else if (out.handles) {
+      const next = cloneHandleList(out.handles);
+      if (targetIndex < next.length) next[targetIndex] = null;
+      const cleaned = cleanHandlesList(next, (out.points || []).length);
+      if (cleaned) out.handles = cleaned;
+      else delete out.handles;
+    }
+    return out;
+  }
+  delete out.handles;
+  delete out.contourHandles;
+  return out;
+}
+
 export function cloneShape(shape) {
   return {
     ...shape,
@@ -154,7 +469,11 @@ export function cloneShape(shape) {
         }
       : undefined,
     points: shape.points ? shape.points.map(([x, y]) => [x, y]) : undefined,
+    handles: cloneHandleList(shape.handles),
     contours: shape.contours ? shape.contours.map((c) => c.map(([x, y]) => [x, y])) : undefined,
+    contourHandles: shape.contourHandles
+      ? shape.contourHandles.map((ch) => (ch ? cloneHandleList(ch) : null))
+      : undefined,
   };
 }
 
@@ -446,15 +765,21 @@ export function getShapeBounds(shape) {
       let minY = Infinity;
       let maxX = -Infinity;
       let maxY = -Infinity;
-      for (const [px, py] of shape.points) {
+      const outerPts = hasBezierHandles(shape.handles)
+        ? flattenPathContour(shape.points, shape.handles, Boolean(shape.closed), 16)
+        : shape.points;
+      for (const [px, py] of outerPts) {
         if (px < minX) minX = px;
         if (py < minY) minY = py;
         if (px > maxX) maxX = px;
         if (py > maxY) maxY = py;
       }
       if (shape.contours) {
-        for (const c of shape.contours) {
-          for (const [px, py] of c) {
+        for (let ci = 0; ci < shape.contours.length; ci++) {
+          const c = shape.contours[ci];
+          const ch = shape.contourHandles?.[ci];
+          const flatC = hasBezierHandles(ch) ? flattenPathContour(c, ch, true, 16) : c;
+          for (const [px, py] of flatC) {
             if (px < minX) minX = px;
             if (py < minY) minY = py;
             if (px > maxX) maxX = px;
@@ -532,8 +857,12 @@ export function translateShape(shape, dx, dy) {
       return {
         ...shape,
         points: shape.points.map(([px, py]) => [roundNum(px + rx), roundNum(py + ry)]),
+        handles: translateHandleList(shape.handles, rx, ry),
         contours: shape.contours
           ? shape.contours.map((c) => c.map(([px, py]) => [roundNum(px + rx), roundNum(py + ry)]))
+          : undefined,
+        contourHandles: shape.contourHandles
+          ? shape.contourHandles.map((ch) => (ch ? translateHandleList(ch, rx, ry) : null))
           : undefined,
       };
     default:
@@ -600,6 +929,7 @@ export function rotateShape(shape, angleDeg, pivotX, pivotY) {
           const [nx, ny] = rotatePoint(vx, vy, px, py, delta);
           return [roundNum(nx, 1), roundNum(ny, 1)];
         }),
+        handles: rotateHandleList(shape.handles, px, py, delta),
         contours: shape.contours
           ? shape.contours.map((c) =>
               c.map(([vx, vy]) => {
@@ -607,6 +937,9 @@ export function rotateShape(shape, angleDeg, pivotX, pivotY) {
                 return [roundNum(nx, 1), roundNum(ny, 1)];
               })
             )
+          : undefined,
+        contourHandles: shape.contourHandles
+          ? shape.contourHandles.map((ch) => (ch ? rotateHandleList(ch, px, py, delta) : null))
           : undefined,
       };
       if (Math.abs(nextRot) >= 0.05) out.rotation = nextRot;
@@ -699,10 +1032,14 @@ export function scaleShape(shape, sx, sy, pivotX, pivotY) {
           roundNum(px + (vx - px) * sx, 1),
           roundNum(py + (vy - py) * sy, 1),
         ]),
+        handles: scaleHandleList(shape.handles, px, py, sx, sy),
         contours: shape.contours
           ? shape.contours.map((c) =>
               c.map(([vx, vy]) => [roundNum(px + (vx - px) * sx, 1), roundNum(py + (vy - py) * sy, 1)])
             )
+          : undefined,
+        contourHandles: shape.contourHandles
+          ? shape.contourHandles.map((ch) => (ch ? scaleHandleList(ch, px, py, sx, sy) : null))
           : undefined,
       };
       if (flipped && shape.rotation) {
@@ -1009,13 +1346,23 @@ export function hitTestShape(shape, px, py) {
     case 'line':
       return distToSegment(px, py, shape.x1, shape.y1, shape.x2, shape.y2) <= strokeTol;
     case 'path': {
-      const pts = shape.points || [];
-      if (pts.length === 0) return false;
-      if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= strokeTol;
+      const rawPts = shape.points || [];
+      if (rawPts.length === 0) return false;
+      if (rawPts.length === 1) return Math.hypot(px - rawPts[0][0], py - rawPts[0][1]) <= strokeTol;
+      const pts = hasBezierHandles(shape.handles)
+        ? flattenPathContour(rawPts, shape.handles, Boolean(shape.closed), 16)
+        : rawPts;
+      const flatContours = shape.contours
+        ? shape.contours.map((c, ci) =>
+            hasBezierHandles(shape.contourHandles?.[ci])
+              ? flattenPathContour(c, shape.contourHandles[ci], true, 16)
+              : c
+          )
+        : null;
       if ((shape.fill || shape.gradient) && pts.length >= 3 && pointInPolygon(px, py, pts)) {
         let parity = 1;
-        if (shape.contours) {
-          for (const c of shape.contours) {
+        if (flatContours) {
+          for (const c of flatContours) {
             if (c.length >= 3 && pointInPolygon(px, py, c)) parity ^= 1;
           }
         }
@@ -1027,8 +1374,8 @@ export function hitTestShape(shape, px, py) {
         const b = pts[(i + 1) % pts.length];
         if (distToSegment(px, py, a[0], a[1], b[0], b[1]) <= strokeTol) return true;
       }
-      if (shape.contours) {
-        for (const c of shape.contours) {
+      if (flatContours) {
+        for (const c of flatContours) {
           for (let i = 0; i < c.length; i++) {
             const a = c[i];
             const b = c[(i + 1) % c.length];

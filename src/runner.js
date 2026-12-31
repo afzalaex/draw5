@@ -201,15 +201,48 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
 
       function pathBounds(s) {
         var pts = s.points || [];
+        var hList = s.handles || null;
         var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        var grow = function (px, py) {
+          if (px < minX) minX = px;
+          if (py < minY) minY = py;
+          if (px > maxX) maxX = px;
+          if (py > maxY) maxY = py;
+        };
         for (var k = 0; k < pts.length; k++) {
-          if (pts[k][0] < minX) minX = pts[k][0];
-          if (pts[k][1] < minY) minY = pts[k][1];
-          if (pts[k][0] > maxX) maxX = pts[k][0];
-          if (pts[k][1] > maxY) maxY = pts[k][1];
+          grow(pts[k][0], pts[k][1]);
+          if (hList && hList[k]) {
+            if (hList[k].in) grow(hList[k].in[0], hList[k].in[1]);
+            if (hList[k].out) grow(hList[k].out[0], hList[k].out[1]);
+          }
         }
         if (!isFinite(minX)) return { x: 0, y: 0, w: 1, h: 1 };
         return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+      }
+
+      function emitRing(p, pts, hList, closed) {
+        if (!pts || !pts.length) return;
+        p.vertex(pts[0][0], pts[0][1]);
+        for (var j = 1; j < pts.length; j++) {
+          var prevH = hList && hList[j - 1];
+          var currH = hList && hList[j];
+          if ((prevH && prevH.out) || (currH && currH.in)) {
+            var c1 = (prevH && prevH.out) || pts[j - 1];
+            var c2 = (currH && currH.in) || pts[j];
+            p.bezierVertex(c1[0], c1[1], c2[0], c2[1], pts[j][0], pts[j][1]);
+          } else {
+            p.vertex(pts[j][0], pts[j][1]);
+          }
+        }
+        if (closed && pts.length >= 2) {
+          var lastH = hList && hList[pts.length - 1];
+          var firstH = hList && hList[0];
+          if ((lastH && lastH.out) || (firstH && firstH.in)) {
+            var lc1 = (lastH && lastH.out) || pts[pts.length - 1];
+            var lc2 = (firstH && firstH.in) || pts[0];
+            p.bezierVertex(lc1[0], lc1[1], lc2[0], lc2[1], pts[0][0], pts[0][1]);
+          }
+        }
       }
 
       function paint(p, model) {
@@ -298,17 +331,14 @@ ${buildSharedHeadAndBridge(p5Url, runId)}
                 applyGradient(p, s.gradient, pb.x, pb.y, pb.w, pb.h);
               }
               p.beginShape();
-              for (var j = 0; j < pts.length; j++) {
-                p.vertex(pts[j][0], pts[j][1]);
-              }
+              emitRing(p, pts, s.handles || null, Boolean(s.closed));
               if (s.contours && s.contours.length) {
                 for (var ci = 0; ci < s.contours.length; ci++) {
                   var hole = s.contours[ci];
                   if (!hole || hole.length < 3) continue;
+                  var holeH = (s.contourHandles && s.contourHandles[ci]) || null;
                   p.beginContour();
-                  for (var hi = 0; hi < hole.length; hi++) {
-                    p.vertex(hole[hi][0], hole[hi][1]);
-                  }
+                  emitRing(p, hole, holeH, true);
                   p.endContour();
                 }
               }

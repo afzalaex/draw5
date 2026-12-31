@@ -1,5 +1,5 @@
 import polygonClipping from 'polygon-clipping';
-import { getRotatedRectCorners, nextGroupId, nextShapeId, rotatePoint, roundNum } from './model.js';
+import { flattenPathContour, getRotatedRectCorners, nextGroupId, nextShapeId, rotatePoint, roundNum } from './model.js';
 
 function signedArea(pts) {
   let a = 0;
@@ -80,11 +80,14 @@ export function shapeToMultiPolygon(shape) {
     return ring ? [[ring]] : null;
   }
   if (shape.type === 'path' && shape.closed && (shape.points || []).length >= 3) {
-    const outer = closeRing(shape.points);
+    const outerPts = flattenPathContour(shape.points, shape.handles, true, 16);
+    const outer = closeRing(outerPts);
     if (!outer) return null;
     const rings = [outer];
-    for (const c of shape.contours || []) {
-      const hole = closeRing(c);
+    const contours = shape.contours || [];
+    for (let ci = 0; ci < contours.length; ci++) {
+      const cPts = flattenPathContour(contours[ci], shape.contourHandles?.[ci] || null, true, 16);
+      const hole = closeRing(cPts);
       if (hole) rings.push(hole);
     }
     return [[...rings]];

@@ -1192,6 +1192,12 @@ input[type='range']::-moz-range-thumb {
   gap: 8px;
 }
 
+.inspector-curve-row .mini-toggle {
+  flex: 1;
+  min-width: 0;
+  justify-content: center;
+}
+
 .field-label {
   font-size: 11.5px;
   color: var(--color-text-muted);

@@ -2,9 +2,11 @@ import {
   clampByte,
   getGradientStops,
   getTextLocalBox,
+  hasBezierHandles,
   hexToRgb,
   nextShapeId,
   normalizeColor,
+  pathHasCurves,
   rgbToHex,
   roundNum,
 } from './model.js';
@@ -18,15 +20,46 @@ function escapeXml(str) {
     .replace(/"/g, '&quot;');
 }
 
-export function buildContourPathD(points, contours = [], closed = true) {
-  const ring = (pts, closeRing) => {
+export function buildContourPathD(points, contours = [], closed = true, handles = null, contourHandles = null) {
+  const ring = (pts, hList, closeRing) => {
     if (!pts || pts.length === 0) return '';
-    const segs = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${roundNum(x)},${roundNum(y)}`).join(' ');
-    return closeRing ? `${segs} Z` : segs;
+    const hasCurves = hasBezierHandles(hList);
+    if (!hasCurves) {
+      const segs = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${roundNum(x)},${roundNum(y)}`).join(' ');
+      return closeRing ? `${segs} Z` : segs;
+    }
+    const parts = [`M${roundNum(pts[0][0])},${roundNum(pts[0][1])}`];
+    for (let i = 1; i < pts.length; i++) {
+      const prevH = hList?.[i - 1];
+      const currH = hList?.[i];
+      if (prevH?.out || currH?.in) {
+        const c1 = prevH?.out || pts[i - 1];
+        const c2 = currH?.in || pts[i];
+        parts.push(
+          `C${roundNum(c1[0])},${roundNum(c1[1])} ${roundNum(c2[0])},${roundNum(c2[1])} ${roundNum(pts[i][0])},${roundNum(pts[i][1])}`
+        );
+      } else {
+        parts.push(`L${roundNum(pts[i][0])},${roundNum(pts[i][1])}`);
+      }
+    }
+    if (closeRing && pts.length >= 2) {
+      const lastH = hList?.[pts.length - 1];
+      const firstH = hList?.[0];
+      if (lastH?.out || firstH?.in) {
+        const c1 = lastH?.out || pts[pts.length - 1];
+        const c2 = firstH?.in || pts[0];
+        parts.push(
+          `C${roundNum(c1[0])},${roundNum(c1[1])} ${roundNum(c2[0])},${roundNum(c2[1])} ${roundNum(pts[0][0])},${roundNum(pts[0][1])}`
+        );
+      }
+      parts.push('Z');
+    }
+    return parts.join(' ');
   };
-  const parts = [ring(points, closed)];
-  for (const c of contours || []) {
-    if (c && c.length >= 3) parts.push(ring(c, true));
+  const parts = [ring(points, handles, closed)];
+  for (let ci = 0; ci < (contours || []).length; ci++) {
+    const c = contours[ci];
+    if (c && c.length >= 3) parts.push(ring(c, contourHandles?.[ci] || null, true));
   }
   return parts.filter(Boolean).join(' ');
 }
@@ -147,10 +180,11 @@ export function modelToSVG(model) {
           bodyLines.push(
             `${indent}<polyline points="${roundNum(px)},${roundNum(py)} ${roundNum(px)},${roundNum(py)}" fill="none" ${ptStrokeAttr} stroke-width="${ptWeight}" stroke-linecap="round" stroke-linejoin="round"${extra} />`
           );
-        } else if (shape.contours?.length) {
-          const d = buildContourPathD(rawPts, shape.contours, Boolean(shape.closed));
+        } else if (shape.contours?.length || pathHasCurves(shape)) {
+          const d = buildContourPathD(rawPts, shape.contours, Boolean(shape.closed), shape.handles, shape.contourHandles);
+          const ruleAttr = shape.contours?.length ? ' fill-rule="evenodd"' : '';
           bodyLines.push(
-            `${indent}<path d="${d}" fill-rule="evenodd" ${fillAttr} ${strokeAttr}${weightAttr} stroke-linecap="round" stroke-linejoin="round"${extra} />`
+            `${indent}<path d="${d}"${ruleAttr} ${fillAttr} ${strokeAttr}${weightAttr} stroke-linecap="round" stroke-linejoin="round"${extra} />`
           );
         } else {
           const pts = rawPts.map(([x, y]) => `${roundNum(x)},${roundNum(y)}`).join(' ');
@@ -309,15 +343,26 @@ function parseSimplePathD(d) {
   const subpaths = [];
   let current = null;
   let cmd = null;
+  let lastCmd = null;
+  let lastCtrl2 = null;
   let i = 0;
   let cx = 0;
   let cy = 0;
+
+  const ensureSubpath = () => {
+    if (!current) {
+      current = { points: [[roundNum(cx), roundNum(cy)]], handles: [{ in: null, out: null }], closed: false };
+      subpaths.push(current);
+    }
+  };
 
   while (i < tokens.length) {
     if (/^[a-zA-Z]$/.test(tokens[i])) {
       cmd = tokens[i++];
       if (cmd === 'Z' || cmd === 'z') {
         if (current) current.closed = true;
+        lastCtrl2 = null;
+        lastCmd = cmd;
       }
       continue;
     }
@@ -327,22 +372,23 @@ function parseSimplePathD(d) {
       if (i + 1 >= tokens.length) break;
       cx = num();
       cy = num();
-      current = { points: [[roundNum(cx), roundNum(cy)]], closed: false };
+      current = { points: [[roundNum(cx), roundNum(cy)]], handles: [{ in: null, out: null }], closed: false };
       subpaths.push(current);
+      lastCtrl2 = null;
+      lastCmd = cmd;
       cmd = 'L';
     } else if (cmd === 'm') {
       if (i + 1 >= tokens.length) break;
       cx += num();
       cy += num();
-      current = { points: [[roundNum(cx), roundNum(cy)]], closed: false };
+      current = { points: [[roundNum(cx), roundNum(cy)]], handles: [{ in: null, out: null }], closed: false };
       subpaths.push(current);
+      lastCtrl2 = null;
+      lastCmd = cmd;
       cmd = 'l';
     } else if (cmd === 'L' || cmd === 'l') {
       if (i + 1 >= tokens.length) break;
-      if (!current) {
-        current = { points: [], closed: false };
-        subpaths.push(current);
-      }
+      ensureSubpath();
       if (cmd === 'L') {
         cx = num();
         cy = num();
@@ -351,28 +397,105 @@ function parseSimplePathD(d) {
         cy += num();
       }
       current.points.push([roundNum(cx), roundNum(cy)]);
+      current.handles.push({ in: null, out: null });
+      lastCtrl2 = null;
+      lastCmd = cmd;
     } else if (cmd === 'H') {
       cx = num();
-      if (current) current.points.push([roundNum(cx), roundNum(cy)]);
+      if (current) {
+        current.points.push([roundNum(cx), roundNum(cy)]);
+        current.handles.push({ in: null, out: null });
+      }
+      lastCtrl2 = null;
+      lastCmd = cmd;
     } else if (cmd === 'h') {
       cx += num();
-      if (current) current.points.push([roundNum(cx), roundNum(cy)]);
+      if (current) {
+        current.points.push([roundNum(cx), roundNum(cy)]);
+        current.handles.push({ in: null, out: null });
+      }
+      lastCtrl2 = null;
+      lastCmd = cmd;
     } else if (cmd === 'V') {
       cy = num();
-      if (current) current.points.push([roundNum(cx), roundNum(cy)]);
+      if (current) {
+        current.points.push([roundNum(cx), roundNum(cy)]);
+        current.handles.push({ in: null, out: null });
+      }
+      lastCtrl2 = null;
+      lastCmd = cmd;
     } else if (cmd === 'v') {
       cy += num();
-      if (current) current.points.push([roundNum(cx), roundNum(cy)]);
+      if (current) {
+        current.points.push([roundNum(cx), roundNum(cy)]);
+        current.handles.push({ in: null, out: null });
+      }
+      lastCtrl2 = null;
+      lastCmd = cmd;
+    } else if (cmd === 'C' || cmd === 'c') {
+      if (i + 5 >= tokens.length) break;
+      ensureSubpath();
+      const ox = cmd === 'c' ? cx : 0;
+      const oy = cmd === 'c' ? cy : 0;
+      const x1 = num() + ox;
+      const y1 = num() + oy;
+      const x2 = num() + ox;
+      const y2 = num() + oy;
+      cx = num() + ox;
+      cy = num() + oy;
+      current.handles[current.handles.length - 1].out = [roundNum(x1), roundNum(y1)];
+      current.points.push([roundNum(cx), roundNum(cy)]);
+      current.handles.push({ in: [roundNum(x2), roundNum(y2)], out: null });
+      lastCtrl2 = [x2, y2];
+      lastCmd = cmd;
+    } else if (cmd === 'S' || cmd === 's') {
+      if (i + 3 >= tokens.length) break;
+      ensureSubpath();
+      const ox = cmd === 's' ? cx : 0;
+      const oy = cmd === 's' ? cy : 0;
+      const prevWasCubic = lastCmd === 'C' || lastCmd === 'c' || lastCmd === 'S' || lastCmd === 's';
+      const x1 = prevWasCubic && lastCtrl2 ? 2 * cx - lastCtrl2[0] : cx;
+      const y1 = prevWasCubic && lastCtrl2 ? 2 * cy - lastCtrl2[1] : cy;
+      const x2 = num() + ox;
+      const y2 = num() + oy;
+      cx = num() + ox;
+      cy = num() + oy;
+      current.handles[current.handles.length - 1].out = [roundNum(x1), roundNum(y1)];
+      current.points.push([roundNum(cx), roundNum(cy)]);
+      current.handles.push({ in: [roundNum(x2), roundNum(y2)], out: null });
+      lastCtrl2 = [x2, y2];
+      lastCmd = cmd;
     } else {
       return null;
     }
   }
 
-  const nonEmpty = subpaths.filter((sp) => sp.points.length > 0);
+  const normalizeSubpath = (sp) => {
+    const pts = sp.points;
+    const handles = sp.handles;
+    if (sp.closed && pts.length >= 2) {
+      const last = pts.length - 1;
+      if (Math.hypot(pts[last][0] - pts[0][0], pts[last][1] - pts[0][1]) <= 0.05) {
+        if (handles[last]?.in) handles[0].in = handles[last].in;
+        pts.pop();
+        handles.pop();
+      }
+    }
+    const cleanH = hasBezierHandles(handles)
+      ? handles.map((h) => (h && (h.in || h.out) ? h : null))
+      : null;
+    return { points: pts, handles: cleanH, closed: sp.closed };
+  };
+
+  const nonEmpty = subpaths.filter((sp) => sp.points.length > 0).map(normalizeSubpath);
   if (nonEmpty.length === 0) return null;
   const out = { points: nonEmpty[0].points, closed: nonEmpty[0].closed };
+  if (nonEmpty[0].handles) out.handles = nonEmpty[0].handles;
   if (nonEmpty.length > 1) {
     out.contours = nonEmpty.slice(1).map((sp) => sp.points);
+    if (nonEmpty.slice(1).some((sp) => sp.handles)) {
+      out.contourHandles = nonEmpty.slice(1).map((sp) => sp.handles || null);
+    }
   }
   return out;
 }
@@ -581,7 +704,7 @@ export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
       } else if (tag === 'path') {
         const parsed = parseSimplePathD(el.getAttribute('d'));
         if (!parsed) {
-          return { ok: false, error: 'Unsupported SVG <path> command (use M, L, H, V, Z).' };
+          return { ok: false, error: 'Unsupported SVG <path> command (use M, L, H, V, C, S, Z).' };
         }
         const pShape = applyMeta({
           id: nextShapeId(),
@@ -592,7 +715,9 @@ export function svgToModel(svgText, fallback = { width: 800, height: 600 }) {
           stroke,
           strokeWeight,
         });
+        if (parsed.handles) pShape.handles = parsed.handles;
         if (parsed.contours?.length) pShape.contours = parsed.contours;
+        if (parsed.contourHandles?.length) pShape.contourHandles = parsed.contourHandles;
         shapes.push(pShape);
       } else if (tag === 'text') {
         const tspans = Array.from(el.querySelectorAll('tspan'));

@@ -1,4 +1,4 @@
-import { getRotatedRectCorners, getShapeBounds, rotatePoint, roundNum } from './model.js';
+import { flattenPathContour, getRotatedRectCorners, getShapeBounds, hasBezierHandles, rotatePoint, roundNum } from './model.js';
 
 export function getSnapTolerance(displayScale = 1, screenPx = 6) {
   return Math.max(4, Math.min(20, Math.round(screenPx / Math.max(0.2, displayScale))));
@@ -102,11 +102,18 @@ function getShapeSegments(shape) {
       [shape.x2, shape.y2],
     ]);
   } else if (shape.type === 'path') {
-    const pts = shape.points || [];
+    const rawPts = shape.points || [];
+    const pts = hasBezierHandles(shape.handles)
+      ? flattenPathContour(rawPts, shape.handles, Boolean(shape.closed), 10)
+      : rawPts;
     const n = shape.closed ? pts.length : pts.length - 1;
     for (let i = 0; i < n; i++) segs.push([pts[i], pts[(i + 1) % pts.length]]);
     if (shape.contours) {
-      for (const c of shape.contours) {
+      for (let ci = 0; ci < shape.contours.length; ci++) {
+        const ch = shape.contourHandles?.[ci];
+        const c = hasBezierHandles(ch)
+          ? flattenPathContour(shape.contours[ci], ch, true, 10)
+          : shape.contours[ci];
         for (let i = 0; i < c.length; i++) segs.push([c[i], c[(i + 1) % c.length]]);
       }
     }

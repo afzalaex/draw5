@@ -123,6 +123,8 @@ export function createInspectorController({
   const inspectorShapeTitle = document.getElementById('inspector-shape-title');
   const inspectorGeomEl = document.getElementById('inspector-geom');
   const inspectorPathRow = document.getElementById('inspector-path-row');
+  const inspectorCurveRow = document.getElementById('inspector-curve-row');
+  const inspectorConvertCurveRow = document.getElementById('inspector-convert-curve-row');
   const shapeClosedEl = document.getElementById('shape-closed');
   const btnEditVertices = document.getElementById('btn-edit-vertices');
   const inspOpacity = document.getElementById('insp-opacity');
@@ -549,6 +551,8 @@ export function createInspectorController({
       inspectorGeomEl.innerHTML = '';
       inspectorGeomEl.hidden = false;
       inspectorPathRow.hidden = true;
+      if (inspectorCurveRow) inspectorCurveRow.hidden = true;
+      if (inspectorConvertCurveRow) inspectorConvertCurveRow.hidden = true;
 
       if (shape) {
         const mutateGeom = (fn) => {
@@ -669,6 +673,10 @@ export function createInspectorController({
         }
         const isPath = shape.type === 'path';
         inspectorPathRow.hidden = !isPath;
+        if (inspectorCurveRow) inspectorCurveRow.hidden = !(isPath && state.vertexEditMode);
+        if (inspectorConvertCurveRow) {
+          inspectorConvertCurveRow.hidden = !(shape.type === 'circle' || shape.type === 'ellipse');
+        }
         if (isPath) {
           shapeClosedEl.checked = Boolean(shape.closed);
           shapeClosedEl.disabled = (shape.points || []).length < 3;

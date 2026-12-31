@@ -1,10 +1,15 @@
 import {
   alignShapeToCanvas,
   boundsIntersect,
+  cleanContourHandles,
+  cleanHandlesList,
+  cloneHandleList,
   cloneModel,
   cloneShape,
+  cornerPathShape,
   createEmptyModel,
   createStarterModel,
+  ellipseOrCircleToBezierPath,
   ensureUniqueShapeIds,
   expandIdsWithGroups,
   formatCssColor,
@@ -18,6 +23,7 @@ import {
   getShapeCenter,
   getShapeLabel,
   getTextLocalBox,
+  hasBezierHandles,
   hexToRgb,
   hitTestShapes,
   nextGroupId,
@@ -30,6 +36,8 @@ import {
   roundNum,
   scaleShape,
   simplifyPoints,
+  smoothPathShape,
+  splitCubicBezier,
   translateShape,
   withColorAlphaPercent,
 } from './model.js';
@@ -262,6 +270,9 @@ const gridStepEl = document.getElementById('grid-step');
 const btnDeselect = document.getElementById('btn-deselect');
 const shapeClosedEl = document.getElementById('shape-closed');
 const btnEditVertices = document.getElementById('btn-edit-vertices');
+const btnSmoothPts = document.getElementById('btn-smooth-pts');
+const btnCornerPts = document.getElementById('btn-corner-pts');
+const btnEditCurve = document.getElementById('btn-edit-curve');
 const inspOpacity = document.getElementById('insp-opacity');
 const inspOpacityVal = document.getElementById('insp-opacity-val');
 const btnGroup = document.getElementById('btn-group');
@@ -1798,6 +1809,51 @@ function findVertexAt(shape, clientX, clientY, tolerancePx = 11) {
   return best;
 }
 
+function findBezierHandleAt(shape, clientX, clientY, tolerancePx = 11) {
+  if (!shape || shape.type !== 'path' || !overlayCtrl) return null;
+  const map = overlayCtrl.getOverlayViewportMapping();
+  const selV = state.selectedVertex;
+  let best = null;
+  let bestDist = tolerancePx;
+
+  const checkRing = (pts, hList, closedRing, contourIndex) => {
+    if (!pts || !hasBezierHandles(hList)) return;
+    const n = pts.length;
+    const visible = new Set();
+    if (n <= 12) {
+      for (let i = 0; i < n; i++) visible.add(i);
+    } else if (selV && selV.contourIndex === contourIndex && selV.index >= 0 && selV.index < n) {
+      visible.add(selV.index);
+      if (closedRing || selV.index > 0) visible.add((selV.index - 1 + n) % n);
+      if (closedRing || selV.index < n - 1) visible.add((selV.index + 1) % n);
+    }
+    for (const i of visible) {
+      const h = hList[i];
+      if (!h) continue;
+      const vp = pts[i];
+      for (const kind of ['in', 'out']) {
+        const hp = h[kind];
+        if (!hp || Math.hypot(hp[0] - vp[0], hp[1] - vp[1]) < 0.5 / map.scale) continue;
+        const sx = map.offsetX + hp[0] * map.scale;
+        const sy = map.offsetY + hp[1] * map.scale;
+        const d = Math.hypot(clientX - sx, clientY - sy);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = { contourIndex, index: i, handleKind: kind };
+        }
+      }
+    }
+  };
+
+  checkRing(shape.points, shape.handles || null, Boolean(shape.closed), -1);
+  if (shape.contours?.length) {
+    for (let ci = 0; ci < shape.contours.length; ci++) {
+      checkRing(shape.contours[ci], shape.contourHandles?.[ci] || null, true, ci);
+    }
+  }
+  return best;
+}
+
 function findInsertEdgeAt(shape, clientX, clientY, tolerancePx = 10) {
   if (!shape || shape.type !== 'path' || (shape.points || []).length < 2 || shape.points.length > 24 || !overlayCtrl) {
     return null;
@@ -1808,11 +1864,22 @@ function findInsertEdgeAt(shape, clientX, clientY, tolerancePx = 10) {
   let best = null;
   let bestDist = tolerancePx;
   for (let i = 0; i < segCount; i++) {
+    const nextIdx = (i + 1) % pts.length;
     const a = pts[i];
-    const b = pts[(i + 1) % pts.length];
-    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / map.scale) continue;
-    const mx = (a[0] + b[0]) / 2;
-    const my = (a[1] + b[1]) / 2;
+    const b = pts[nextIdx];
+    const hA = shape.handles?.[i];
+    const hB = shape.handles?.[nextIdx];
+    let mx;
+    let my;
+    if (hA?.out || hB?.in) {
+      const sp = splitCubicBezier(a, hA?.out || a, hB?.in || b, b, 0.5);
+      mx = sp.mid[0];
+      my = sp.mid[1];
+    } else {
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / map.scale) continue;
+      mx = (a[0] + b[0]) / 2;
+      my = (a[1] + b[1]) / 2;
+    }
     const sx = map.offsetX + mx * map.scale;
     const sy = map.offsetY + my * map.scale;
     const d = Math.hypot(clientX - sx, clientY - sy);
@@ -1828,37 +1895,183 @@ function deletePathVertex(shape, contourIndex, vIdx) {
   if (!shape || shape.type !== 'path') return null;
   if (contourIndex >= 0 && shape.contours?.[contourIndex]) {
     const nextContour = shape.contours[contourIndex].filter((_, i) => i !== vIdx);
-    const nextContours = shape.contours.map((c, idx) => (idx === contourIndex ? nextContour : c));
-    const cleaned = nextContours.filter((c) => c.length >= 3);
+    const keepMask = shape.contours.map((c, idx) => (idx === contourIndex ? nextContour.length >= 3 : c.length >= 3));
+    const cleaned = [];
+    const cleanedH = shape.contourHandles ? [] : null;
+    for (let idx = 0; idx < shape.contours.length; idx++) {
+      if (!keepMask[idx]) continue;
+      const ptsArr = idx === contourIndex ? nextContour : shape.contours[idx];
+      cleaned.push(ptsArr);
+      if (cleanedH) {
+        const rawH = shape.contourHandles[idx];
+        const nextH =
+          idx === contourIndex && Array.isArray(rawH)
+            ? rawH.filter((_, i) => i !== vIdx)
+            : rawH;
+        cleanedH.push(cleanHandlesList(nextH, ptsArr.length) || null);
+      }
+    }
     const out = { ...shape };
-    if (cleaned.length > 0) out.contours = cleaned;
-    else delete out.contours;
+    if (cleaned.length > 0) {
+      out.contours = cleaned;
+      const ch = cleanedH ? cleanContourHandles(cleanedH, cleaned) : undefined;
+      if (ch) out.contourHandles = ch;
+      else delete out.contourHandles;
+    } else {
+      delete out.contours;
+      delete out.contourHandles;
+    }
     return out;
   }
   const pts = shape.points || [];
   if (pts.length <= 1) return null;
   const nextPts = pts.filter((_, i) => i !== vIdx);
-  return { ...shape, points: nextPts, closed: nextPts.length >= 3 ? shape.closed : false };
+  const out = { ...shape, points: nextPts, closed: nextPts.length >= 3 ? shape.closed : false };
+  if (shape.handles) {
+    const nextH = cleanHandlesList(shape.handles.filter((_, i) => i !== vIdx), nextPts.length);
+    if (nextH) out.handles = nextH;
+    else delete out.handles;
+  }
+  return out;
 }
 
 function updatePathVertex(origShape, contourIndex, vIdx, x, y) {
   if (contourIndex >= 0 && origShape.contours?.[contourIndex]) {
+    const oldPt = origShape.contours[contourIndex][vIdx];
+    const dx = oldPt ? x - oldPt[0] : 0;
+    const dy = oldPt ? y - oldPt[1] : 0;
     const nextContours = origShape.contours.map((c, ci) =>
       ci === contourIndex ? c.map((p, idx) => (idx === vIdx ? [x, y] : [...p])) : c.map((p) => [...p])
     );
-    return { ...origShape, contours: nextContours };
+    const out = { ...origShape, contours: nextContours };
+    if (origShape.contourHandles?.[contourIndex]?.[vIdx]) {
+      out.contourHandles = origShape.contourHandles.map((ch, ci) => {
+        if (ci !== contourIndex || !ch) return ch ? cloneHandleList(ch) : null;
+        return ch.map((h, idx) => {
+          if (idx !== vIdx || !h) return h ? { in: h.in ? [...h.in] : null, out: h.out ? [...h.out] : null } : null;
+          return {
+            in: h.in ? [roundNum(h.in[0] + dx, 1), roundNum(h.in[1] + dy, 1)] : null,
+            out: h.out ? [roundNum(h.out[0] + dx, 1), roundNum(h.out[1] + dy, 1)] : null,
+          };
+        });
+      });
+    }
+    return out;
   }
+  const oldPt = origShape.points[vIdx];
+  const dx = oldPt ? x - oldPt[0] : 0;
+  const dy = oldPt ? y - oldPt[1] : 0;
   const pts = origShape.points.map((p, idx) => (idx === vIdx ? [x, y] : [...p]));
-  return { ...origShape, points: pts };
+  const out = { ...origShape, points: pts };
+  if (origShape.handles?.[vIdx]) {
+    out.handles = origShape.handles.map((h, idx) => {
+      if (idx !== vIdx || !h) return h ? { in: h.in ? [...h.in] : null, out: h.out ? [...h.out] : null } : null;
+      return {
+        in: h.in ? [roundNum(h.in[0] + dx, 1), roundNum(h.in[1] + dy, 1)] : null,
+        out: h.out ? [roundNum(h.out[0] + dx, 1), roundNum(h.out[1] + dy, 1)] : null,
+      };
+    });
+  }
+  return out;
+}
+
+function updateBezierHandle(origShape, contourIndex, vIdx, handleKind, x, y, breakPair = false) {
+  const ringPts = contourIndex >= 0 ? origShape.contours?.[contourIndex] : origShape.points;
+  const anchor = ringPts?.[vIdx];
+  if (!anchor) return origShape;
+  const oppKind = handleKind === 'in' ? 'out' : 'in';
+
+  const applyToList = (list) => {
+    const next = ringPts.map((_, i) => {
+      const h = list?.[i];
+      return h ? { in: h.in ? [...h.in] : null, out: h.out ? [...h.out] : null } : null;
+    });
+    const origH = list?.[vIdx] || null;
+    const updated = {
+      in: origH?.in ? [...origH.in] : null,
+      out: origH?.out ? [...origH.out] : null,
+    };
+    updated[handleKind] = [roundNum(x, 1), roundNum(y, 1)];
+    if (!breakPair && origH?.[oppKind]) {
+      const oppLen = Math.hypot(origH[oppKind][0] - anchor[0], origH[oppKind][1] - anchor[1]);
+      const dx = x - anchor[0];
+      const dy = y - anchor[1];
+      const len = Math.hypot(dx, dy);
+      if (oppLen > 0.5 && len > 0.5) {
+        updated[oppKind] = [
+          roundNum(anchor[0] - (dx / len) * oppLen, 1),
+          roundNum(anchor[1] - (dy / len) * oppLen, 1),
+        ];
+      }
+    }
+    next[vIdx] = updated;
+    return cleanHandlesList(next, ringPts.length);
+  };
+
+  const out = cloneShape(origShape);
+  if (contourIndex >= 0 && out.contours?.[contourIndex]) {
+    const ch = out.contourHandles ? out.contourHandles.slice() : out.contours.map(() => null);
+    ch[contourIndex] = applyToList(ch[contourIndex]) || null;
+    const cleaned = cleanContourHandles(ch, out.contours);
+    if (cleaned) out.contourHandles = cleaned;
+    else delete out.contourHandles;
+  } else {
+    const nextH = applyToList(out.handles);
+    if (nextH) out.handles = nextH;
+    else delete out.handles;
+  }
+  return out;
+}
+
+function convertShapeToEditableCurve(shape) {
+  if (!shape || (shape.type !== 'circle' && shape.type !== 'ellipse')) return null;
+  const converted = ellipseOrCircleToBezierPath(shape);
+  pushHistory();
+  const shapes = getActiveShapes();
+  const idx = shapes.findIndex((s) => s.id === shape.id);
+  if (idx !== -1) shapes[idx] = converted;
+  setSelection([converted.id]);
+  state.vertexEditMode = true;
+  state.selectedVertex = null;
+  applyActiveChange({ run: true, previewShape: converted });
+  return converted;
 }
 
 overlayEl.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || state.mode === 'custom') return;
 
-  // Vertex edit hits (both direct target and generous coordinate fallback) take priority in vertex edit mode
+  // Vertex & Bezier handle hits (direct target + generous coordinate fallback) take priority in edit mode
   if (state.tool === 'select' && state.vertexEditMode) {
     const selected = getSelectedShape();
     if (selected && selected.type === 'path') {
+      const targetHandleEl = event.target?.closest?.('[data-handle-kind]');
+      const hHit = targetHandleEl
+        ? {
+            contourIndex: Number(targetHandleEl.getAttribute('data-contour-index') ?? -1),
+            index: Number(targetHandleEl.getAttribute('data-vertex-index')),
+            handleKind: targetHandleEl.getAttribute('data-handle-kind'),
+          }
+        : findBezierHandleAt(selected, event.clientX, event.clientY, 11);
+
+      if (hHit && Number.isFinite(hHit.index) && (hHit.handleKind === 'in' || hHit.handleKind === 'out')) {
+        state.selectedVertex = { contourIndex: hHit.contourIndex, index: hHit.index };
+        try {
+          overlayEl.setPointerCapture(event.pointerId);
+        } catch (_) {}
+        state.drag = {
+          kind: 'bezierHandle',
+          pointerId: event.pointerId,
+          contourIndex: hHit.contourIndex,
+          index: hHit.index,
+          handleKind: hHit.handleKind,
+          origShape: cloneShape(selected),
+          previewShape: cloneShape(selected),
+          moved: false,
+        };
+        renderOverlay();
+        return;
+      }
+
       const targetVertexEl = event.target?.closest?.('[data-vertex-index]');
       const vHit = targetVertexEl
         ? {
@@ -1902,13 +2115,36 @@ overlayEl.addEventListener('pointerdown', (event) => {
         ? Number(targetInsertEl.getAttribute('data-insert-edge'))
         : findInsertEdgeAt(selected, event.clientX, event.clientY, 10);
       if (edgeIdx !== null && Number.isFinite(edgeIdx) && (selected.points || []).length >= 2) {
+        const nextIdx = (edgeIdx + 1) % selected.points.length;
         const a = selected.points[edgeIdx];
-        const b = selected.points[(edgeIdx + 1) % selected.points.length];
-        const mx = roundNum((a[0] + b[0]) / 2, 0);
-        const my = roundNum((a[1] + b[1]) / 2, 0);
+        const b = selected.points[nextIdx];
         const nextPts = selected.points.map((p) => [...p]);
-        nextPts.splice(edgeIdx + 1, 0, [mx, my]);
-        const inserted = { ...selected, points: nextPts };
+        const inserted = cloneShape(selected);
+        const hA = inserted.handles?.[edgeIdx];
+        const hB = inserted.handles?.[nextIdx];
+        if (hA?.out || hB?.in) {
+          const c1 = hA?.out || a;
+          const c2 = hB?.in || b;
+          const sp = splitCubicBezier(a, c1, c2, b, 0.5);
+          const nextH = selected.points.map((_, i) => {
+            const h = inserted.handles?.[i];
+            return h ? { in: h.in ? [...h.in] : null, out: h.out ? [...h.out] : null } : null;
+          });
+          nextH[edgeIdx] = { in: nextH[edgeIdx]?.in || null, out: sp.leftOut };
+          nextH[nextIdx] = { in: sp.rightIn, out: nextH[nextIdx]?.out || null };
+          nextH.splice(edgeIdx + 1, 0, { in: sp.midIn, out: sp.midOut });
+          nextPts.splice(edgeIdx + 1, 0, sp.mid);
+          inserted.points = nextPts;
+          inserted.handles = cleanHandlesList(nextH, nextPts.length);
+        } else {
+          const mx = roundNum((a[0] + b[0]) / 2, 0);
+          const my = roundNum((a[1] + b[1]) / 2, 0);
+          nextPts.splice(edgeIdx + 1, 0, [mx, my]);
+          inserted.points = nextPts;
+          if (inserted.handles) {
+            inserted.handles.splice(edgeIdx + 1, 0, null);
+          }
+        }
         pushHistory();
         const shapes = getActiveShapes();
         const idx = shapes.findIndex((s) => s.id === selected.id);
@@ -2229,9 +2465,29 @@ overlayEl.addEventListener('dblclick', (event) => {
     openCanvasTextEditor(hit, { selectAll: false, recordUndo: true });
     return;
   }
+  if (hit && (hit.type === 'circle' || hit.type === 'ellipse')) {
+    event.preventDefault();
+    convertShapeToEditableCurve(hit);
+    return;
+  }
   if (hit && hit.type === 'path') {
     if (state.vertexEditMode && state.selectedIds.length === 1 && state.selectedIds[0] === hit.id) {
-      if (findVertexAt(hit, event.clientX, event.clientY, 11)) return;
+      const vHit = findVertexAt(hit, event.clientX, event.clientY, 11);
+      if (vHit) {
+        const hList = vHit.contourIndex >= 0 ? hit.contourHandles?.[vHit.contourIndex] : hit.handles;
+        const currH = hList?.[vHit.index];
+        const updated =
+          currH && (currH.in || currH.out)
+            ? cornerPathShape(hit, vHit.contourIndex, vHit.index)
+            : smoothPathShape(hit, vHit.contourIndex, vHit.index);
+        pushHistory();
+        const shapes = getActiveShapes();
+        const idx = shapes.findIndex((s) => s.id === hit.id);
+        if (idx !== -1) shapes[idx] = updated;
+        state.selectedVertex = { contourIndex: vHit.contourIndex, index: vHit.index };
+        applyActiveChange({ run: true, previewShape: updated });
+        return;
+      }
       state.vertexEditMode = false;
       state.selectedVertex = null;
     } else {
@@ -2300,7 +2556,7 @@ overlayEl.addEventListener('pointermove', (event) => {
 
   if (!state.drag) {
     const onHandle = Boolean(
-      event.target?.closest?.('[data-handle], [data-vertex-index], [data-insert-edge]')
+      event.target?.closest?.('[data-handle], [data-handle-kind], [data-vertex-index], [data-insert-edge]')
     );
     const hoveredGuide =
       !onHandle && state.tool === 'select' ? findUserGuideAt(event.clientX, event.clientY, 10) : null;
@@ -2362,6 +2618,42 @@ overlayEl.addEventListener('pointermove', (event) => {
 
   if (state.drag.kind === 'guide') {
     // Handled by window-level pointermove listener for smooth tracking outside the frame
+    return;
+  }
+
+  if (state.drag.kind === 'bezierHandle') {
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+    let pt = getCanvasCoords(event, { applySnap: !bypassSnap });
+    const ci = state.drag.contourIndex ?? -1;
+    if (canSmartSnap(event)) {
+      const snapped = snapPointToGuides(pt, [state.drag.origShape.id]);
+      pt = { x: roundNum(snapped.x, 1), y: roundNum(snapped.y, 1) };
+      state.smartGuides = snapped.guides;
+      state.spacingGuides = [];
+      state.smartHover = snapped.hover || null;
+      state.smartReadout = {
+        x: pt.x,
+        y: pt.y,
+        text: event.altKey ? `corner · ${roundNum(pt.x, 0)}, ${roundNum(pt.y, 0)}` : `x: ${roundNum(pt.x, 0)}  y: ${roundNum(pt.y, 0)}`,
+      };
+    } else {
+      clearSmartGuides();
+    }
+    const origHList = ci >= 0 ? state.drag.origShape.contourHandles?.[ci] : state.drag.origShape.handles;
+    const origHPt = origHList?.[state.drag.index]?.[state.drag.handleKind];
+    if (!origHPt || Math.hypot(pt.x - origHPt[0], pt.y - origHPt[1]) >= 0.5) {
+      state.drag.moved = true;
+    }
+    state.drag.previewShape = updateBezierHandle(
+      state.drag.origShape,
+      ci,
+      state.drag.index,
+      state.drag.handleKind,
+      pt.x,
+      pt.y,
+      Boolean(event.altKey)
+    );
+    renderOverlay();
     return;
   }
 
@@ -2723,7 +3015,7 @@ function finishDrag(event) {
     return;
   }
 
-  if (drag.kind === 'resize' || drag.kind === 'vertex') {
+  if (drag.kind === 'resize' || drag.kind === 'vertex' || drag.kind === 'bezierHandle') {
     if (drag.moved && drag.previewShape) {
       pushHistory();
       const shapes = getActiveShapes();
@@ -3471,6 +3763,43 @@ btnEditVertices.addEventListener('click', () => {
   syncInspector();
   updateMeta();
   renderOverlay();
+});
+
+btnSmoothPts?.addEventListener('click', () => {
+  const shape = getSelectedShape();
+  if (!shape || shape.type !== 'path') return;
+  const selV = state.selectedVertex;
+  const updated = selV
+    ? smoothPathShape(shape, selV.contourIndex, selV.index)
+    : smoothPathShape(shape, -1, -1);
+  pushHistory();
+  const shapes = getActiveShapes();
+  const idx = shapes.findIndex((s) => s.id === shape.id);
+  if (idx !== -1) shapes[idx] = updated;
+  if (!selV && (updated.points || []).length > 12) {
+    state.selectedVertex = { contourIndex: -1, index: 0 };
+  }
+  applyActiveChange({ run: true, previewShape: updated });
+});
+
+btnCornerPts?.addEventListener('click', () => {
+  const shape = getSelectedShape();
+  if (!shape || shape.type !== 'path') return;
+  const selV = state.selectedVertex;
+  const updated = selV
+    ? cornerPathShape(shape, selV.contourIndex, selV.index)
+    : cornerPathShape(shape, -1, -1);
+  pushHistory();
+  const shapes = getActiveShapes();
+  const idx = shapes.findIndex((s) => s.id === shape.id);
+  if (idx !== -1) shapes[idx] = updated;
+  applyActiveChange({ run: true, previewShape: updated });
+});
+
+btnEditCurve?.addEventListener('click', () => {
+  const shape = getSelectedShape();
+  if (!shape || (shape.type !== 'circle' && shape.type !== 'ellipse')) return;
+  convertShapeToEditableCurve(shape);
 });
 
 function transformSelected(fn) {

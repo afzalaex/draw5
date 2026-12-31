@@ -1,7 +1,9 @@
 import {
   formatP5ColorArgs,
   getGradientStops,
+  getShapeBounds,
   getTextLocalBox,
+  hasBezierHandles,
   hexToRgb,
   nextShapeId,
   normalizeColor,
@@ -253,26 +255,45 @@ function emitShape(shape) {
           inner.push(`point(${roundNum(pts[0][0])}, ${roundNum(pts[0][1])});`);
         } else {
           if (hasGrad) {
-            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-            for (const [px, py] of pts) {
-              if (px < minX) minX = px;
-              if (py < minY) minY = py;
-              if (px > maxX) maxX = px;
-              if (py > maxY) maxY = py;
+            const pb = getShapeBounds(shape);
+            inner.push(gradCall(pb.x, pb.y, Math.max(1, pb.w), Math.max(1, pb.h)));
+          }
+          const emitRing = (ringPts, hList, closedRing) => {
+            if (!ringPts || ringPts.length === 0) return;
+            inner.push(`vertex(${roundNum(ringPts[0][0])}, ${roundNum(ringPts[0][1])});`);
+            for (let i = 1; i < ringPts.length; i++) {
+              const prevH = hList?.[i - 1];
+              const currH = hList?.[i];
+              if (prevH?.out || currH?.in) {
+                const c1 = prevH?.out || ringPts[i - 1];
+                const c2 = currH?.in || ringPts[i];
+                inner.push(
+                  `bezierVertex(${roundNum(c1[0])}, ${roundNum(c1[1])}, ${roundNum(c2[0])}, ${roundNum(c2[1])}, ${roundNum(ringPts[i][0])}, ${roundNum(ringPts[i][1])});`
+                );
+              } else {
+                inner.push(`vertex(${roundNum(ringPts[i][0])}, ${roundNum(ringPts[i][1])});`);
+              }
             }
-            inner.push(gradCall(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY)));
-          }
+            if (closedRing && ringPts.length >= 2) {
+              const lastH = hList?.[ringPts.length - 1];
+              const firstH = hList?.[0];
+              if (lastH?.out || firstH?.in) {
+                const c1 = lastH?.out || ringPts[ringPts.length - 1];
+                const c2 = firstH?.in || ringPts[0];
+                inner.push(
+                  `bezierVertex(${roundNum(c1[0])}, ${roundNum(c1[1])}, ${roundNum(c2[0])}, ${roundNum(c2[1])}, ${roundNum(ringPts[0][0])}, ${roundNum(ringPts[0][1])});`
+                );
+              }
+            }
+          };
           inner.push('beginShape();');
-          for (const [px, py] of pts) {
-            inner.push(`vertex(${roundNum(px)}, ${roundNum(py)});`);
-          }
+          emitRing(pts, shape.handles || null, Boolean(shape.closed));
           if (shape.contours?.length) {
-            for (const hole of shape.contours) {
+            for (let ci = 0; ci < shape.contours.length; ci++) {
+              const hole = shape.contours[ci];
               if (!hole || hole.length < 3) continue;
               inner.push('beginContour();');
-              for (const [hx, hy] of hole) {
-                inner.push(`vertex(${roundNum(hx)}, ${roundNum(hy)});`);
-              }
+              emitRing(hole, shape.contourHandles?.[ci] || null, true);
               inner.push('endContour();');
             }
           }
@@ -517,6 +538,11 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
   let currentStroke = [0, 0, 0];
   let currentWeight = 1;
   let activePoints = null;
+  let activeHandles = null;
+  let activeContours = null;
+  let activeContourHandles = null;
+  let contourPoints = null;
+  let contourHandles = null;
   let txStack = [];
   let curTx = 0;
   let curTy = 0;
@@ -706,37 +732,105 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
       case 'beginShape':
         if (stmt.args.length !== 0 || activePoints !== null) return { ok: false };
         activePoints = [];
+        activeHandles = [];
+        activeContours = [];
+        activeContourHandles = [];
+        contourPoints = null;
+        contourHandles = null;
         break;
+      case 'beginContour':
+        if (activePoints === null || contourPoints !== null || stmt.args.length !== 0) return { ok: false };
+        contourPoints = [];
+        contourHandles = [];
+        break;
+      case 'endContour': {
+        if (activePoints === null || contourPoints === null || stmt.args.length !== 0) return { ok: false };
+        if (contourPoints.length >= 2) {
+          const last = contourPoints.length - 1;
+          if (Math.hypot(contourPoints[last][0] - contourPoints[0][0], contourPoints[last][1] - contourPoints[0][1]) <= 0.05) {
+            if (contourHandles[last]?.in) contourHandles[0].in = contourHandles[last].in;
+            contourPoints.pop();
+            contourHandles.pop();
+          }
+        }
+        if (contourPoints.length >= 3) {
+          activeContours.push(contourPoints);
+          activeContourHandles.push(
+            hasBezierHandles(contourHandles)
+              ? contourHandles.map((h) => (h && (h.in || h.out) ? h : null))
+              : null
+          );
+        }
+        contourPoints = null;
+        contourHandles = null;
+        break;
+      }
       case 'vertex': {
         if (activePoints === null || stmt.args.length !== 2) return { ok: false };
         const vx = parseNumberLiteral(stmt.args[0]);
         const vy = parseNumberLiteral(stmt.args[1]);
         if (vx === null || vy === null) return { ok: false };
-        activePoints.push([vx, vy]);
+        const tPts = contourPoints !== null ? contourPoints : activePoints;
+        const tH = contourPoints !== null ? contourHandles : activeHandles;
+        tPts.push([vx, vy]);
+        tH.push({ in: null, out: null });
+        break;
+      }
+      case 'bezierVertex': {
+        if (activePoints === null || stmt.args.length !== 6) return { ok: false };
+        const nums = stmt.args.map(parseNumberLiteral);
+        if (nums.some((n) => n === null)) return { ok: false };
+        const tPts = contourPoints !== null ? contourPoints : activePoints;
+        const tH = contourPoints !== null ? contourHandles : activeHandles;
+        if (tPts.length === 0) return { ok: false };
+        tH[tH.length - 1].out = [nums[0], nums[1]];
+        tPts.push([nums[4], nums[5]]);
+        tH.push({ in: [nums[2], nums[3]], out: null });
         break;
       }
       case 'endShape': {
-        if (activePoints === null) return { ok: false };
+        if (activePoints === null || contourPoints !== null) return { ok: false };
         let closed = false;
         if (stmt.args.length === 1 && stmt.args[0] === 'CLOSE') {
           closed = true;
         } else if (stmt.args.length !== 0) {
           return { ok: false };
         }
+        if (closed && activePoints.length >= 2) {
+          const last = activePoints.length - 1;
+          if (Math.hypot(activePoints[last][0] - activePoints[0][0], activePoints[last][1] - activePoints[0][1]) <= 0.05) {
+            if (activeHandles[last]?.in) activeHandles[0].in = activeHandles[last].in;
+            activePoints.pop();
+            activeHandles.pop();
+          }
+        }
         if (activePoints.length > 0) {
-          shapes.push(
-            applyOpacity({
-              id: nextShapeId(),
-              type: 'path',
-              points: activePoints,
-              closed,
-              fill: currentFill ? [...currentFill] : null,
-              stroke: currentStroke ? [...currentStroke] : null,
-              strokeWeight: currentWeight,
-            })
-          );
+          const pShape = applyOpacity({
+            id: nextShapeId(),
+            type: 'path',
+            points: activePoints,
+            closed,
+            fill: currentFill ? [...currentFill] : null,
+            stroke: currentStroke ? [...currentStroke] : null,
+            strokeWeight: currentWeight,
+          });
+          if (hasBezierHandles(activeHandles)) {
+            pShape.handles = activeHandles.map((h) => (h && (h.in || h.out) ? h : null));
+          }
+          if (activeContours.length > 0) {
+            pShape.contours = activeContours;
+            if (activeContourHandles.some(Boolean)) {
+              pShape.contourHandles = activeContourHandles;
+            }
+          }
+          shapes.push(pShape);
         }
         activePoints = null;
+        activeHandles = null;
+        activeContours = null;
+        activeContourHandles = null;
+        contourPoints = null;
+        contourHandles = null;
         break;
       }
       default:
@@ -744,7 +838,7 @@ export function tryParseP5ToModel(source, fallback = { width: 800, height: 600 }
     }
   }
 
-  if (activePoints !== null) return { ok: false };
+  if (activePoints !== null || contourPoints !== null) return { ok: false };
 
   return {
     ok: true,

@@ -4,9 +4,12 @@ import {
   getGradientStops,
   getShapeBounds,
   getTextLocalBox,
+  hasBezierHandles,
   hexToRgb,
+  pathHasCurves,
   rotatePoint,
   roundNum,
+  splitCubicBezier,
 } from './model.js';
 import { buildContourPathD } from './svg.js';
 import { getTransformPivot, resolveKeyObject } from './tools.js';
@@ -121,12 +124,13 @@ export function createOverlayRenderer({
             ...extraAttrs,
           });
         }
-        if (shape.contours?.length) {
-          return createSvgEl('path', {
-            d: buildContourPathD(rawPts, shape.contours, Boolean(shape.closed)),
-            'fill-rule': 'evenodd',
+        if (shape.contours?.length || pathHasCurves(shape)) {
+          const attrs = {
+            d: buildContourPathD(rawPts, shape.contours, Boolean(shape.closed), shape.handles, shape.contourHandles),
             ...base,
-          });
+          };
+          if (shape.contours?.length) attrs['fill-rule'] = 'evenodd';
+          return createSvgEl('path', attrs);
         }
         const pts = rawPts.map(([x, y]) => `${x},${y}`).join(' ');
         return createSvgEl(shape.closed ? 'polygon' : 'polyline', { points: pts, ...base });
@@ -940,33 +944,124 @@ export function createOverlayRenderer({
     overlayEl.appendChild(g);
   }
 
+  function renderBezierHandleKnob(ax, ay, hx, hy, dataAttrs = {}) {
+    const scale = getOverlayStrokeScale();
+    const knobR = roundNum(3.6 / scale, 2);
+    const hitR = roundNum(9.5 / scale, 2);
+    const g = createSvgEl('g', { style: 'cursor: pointer', ...dataAttrs });
+    g.appendChild(
+      createSvgEl('circle', {
+        cx: hx,
+        cy: hy,
+        r: hitR,
+        fill: 'transparent',
+        ...dataAttrs,
+      })
+    );
+    g.appendChild(
+      createSvgEl('circle', {
+        cx: hx,
+        cy: hy,
+        r: knobR,
+        fill: '#ffffff',
+        stroke: '#e0475b',
+        'stroke-width': roundNum(1.4 / scale, 2),
+        'pointer-events': 'none',
+      })
+    );
+    return g;
+  }
+
   function renderSelectionHandles(shape) {
     if (state.vertexEditMode && shape.type === 'path') {
       const pts = shape.points || [];
       const scale = getOverlayStrokeScale();
       const selV = state.selectedVertex;
-      if (pts.length >= 2) {
-        overlayEl.appendChild(
-          createSvgEl(shape.closed ? 'polygon' : 'polyline', {
-            points: pts.map(([x, y]) => `${x},${y}`).join(' '),
+      const collectHandlesToDraw = (ringPts, hList, closedRing, contourIndex) => {
+        if (!hasBezierHandles(hList)) return [];
+        const n = ringPts.length;
+        const showIdx = new Set();
+        if (n <= 12) {
+          for (let i = 0; i < n; i++) showIdx.add(i);
+        } else if (selV && selV.contourIndex === contourIndex && selV.index >= 0 && selV.index < n) {
+          showIdx.add(selV.index);
+          if (closedRing || selV.index > 0) showIdx.add((selV.index - 1 + n) % n);
+          if (closedRing || selV.index < n - 1) showIdx.add((selV.index + 1) % n);
+        }
+        const items = [];
+        for (const i of showIdx) {
+          const h = hList[i];
+          if (!h) continue;
+          const vp = ringPts[i];
+          for (const kind of ['in', 'out']) {
+            const hp = h[kind];
+            if (!hp) continue;
+            if (Math.hypot(hp[0] - vp[0], hp[1] - vp[1]) < 0.5 / scale) continue;
+            items.push({
+              ax: vp[0],
+              ay: vp[1],
+              hx: hp[0],
+              hy: hp[1],
+              attrs: {
+                'data-handle-kind': kind,
+                'data-vertex-index': String(i),
+                'data-contour-index': String(contourIndex),
+              },
+            });
+          }
+        }
+        return items;
+      };
+
+      const renderRingDash = (ringPts, hList, closedRing, dashScale = 4) => {
+        if (hasBezierHandles(hList)) {
+          return createSvgEl('path', {
+            d: buildContourPathD(ringPts, [], closedRing, hList),
             fill: 'none',
             stroke: '#e0475b',
-            'stroke-width': roundNum(1.5 / scale, 2),
-            'stroke-dasharray': `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`,
+            'stroke-width': roundNum(1.4 / scale, 2),
+            'stroke-dasharray': `${roundNum(dashScale / scale, 1)} ${roundNum(3 / scale, 1)}`,
             'pointer-events': 'none',
-          })
-        );
+          });
+        }
+        return createSvgEl(closedRing ? 'polygon' : 'polyline', {
+          points: ringPts.map(([x, y]) => `${x},${y}`).join(' '),
+          fill: 'none',
+          stroke: '#e0475b',
+          'stroke-width': roundNum(1.4 / scale, 2),
+          'stroke-dasharray': `${roundNum(dashScale / scale, 1)} ${roundNum(3 / scale, 1)}`,
+          'pointer-events': 'none',
+        });
+      };
+
+      const handleItems = [];
+
+      if (pts.length >= 2) {
+        overlayEl.appendChild(renderRingDash(pts, shape.handles || null, Boolean(shape.closed), 4));
 
         const segCount = shape.closed ? pts.length : pts.length - 1;
         const midR = roundNum(4.5 / scale, 2);
         const midHitR = roundNum(9 / scale, 2);
         if (pts.length <= 24) {
           for (let i = 0; i < segCount; i++) {
+            const nextIdx = (i + 1) % pts.length;
             const a = pts[i];
-            const b = pts[(i + 1) % pts.length];
-            if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / scale) continue;
-            const mx = (a[0] + b[0]) / 2;
-            const my = (a[1] + b[1]) / 2;
+            const b = pts[nextIdx];
+            const hA = shape.handles?.[i];
+            const hB = shape.handles?.[nextIdx];
+            let mx;
+            let my;
+            if (hA?.out || hB?.in) {
+              const c1 = hA?.out || a;
+              const c2 = hB?.in || b;
+              const sp = splitCubicBezier(a, c1, c2, b, 0.5);
+              mx = sp.mid[0];
+              my = sp.mid[1];
+            } else {
+              if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / scale) continue;
+              mx = (a[0] + b[0]) / 2;
+              my = (a[1] + b[1]) / 2;
+            }
             overlayEl.appendChild(
               createSvgEl('circle', {
                 cx: mx,
@@ -990,22 +1085,38 @@ export function createOverlayRenderer({
             );
           }
         }
+        handleItems.push(...collectHandlesToDraw(pts, shape.handles || null, Boolean(shape.closed), -1));
       }
 
       if (shape.contours?.length) {
         for (let ci = 0; ci < shape.contours.length; ci++) {
           const c = shape.contours[ci];
           if (!c || c.length < 2) continue;
-          overlayEl.appendChild(
-            createSvgEl('polygon', {
-              points: c.map(([x, y]) => `${x},${y}`).join(' '),
-              fill: 'none',
-              stroke: '#e0475b',
-              'stroke-width': roundNum(1.2 / scale, 2),
-              'stroke-dasharray': `${roundNum(3 / scale, 1)} ${roundNum(3 / scale, 1)}`,
-              'pointer-events': 'none',
-            })
-          );
+          const ch = shape.contourHandles?.[ci] || null;
+          overlayEl.appendChild(renderRingDash(c, ch, true, 3));
+          handleItems.push(...collectHandlesToDraw(c, ch, true, ci));
+        }
+      }
+
+      for (const item of handleItems) {
+        overlayEl.appendChild(
+          createSvgEl('line', {
+            x1: item.ax,
+            y1: item.ay,
+            x2: item.hx,
+            y2: item.hy,
+            stroke: '#e0475b',
+            'stroke-width': roundNum(1 / scale, 2),
+            opacity: '0.88',
+            'pointer-events': 'none',
+          })
+        );
+      }
+
+      if (shape.contours?.length) {
+        for (let ci = 0; ci < shape.contours.length; ci++) {
+          const c = shape.contours[ci];
+          if (!c || c.length < 2) continue;
           for (let i = 0; i < c.length; i++) {
             const isSel = Boolean(selV && selV.contourIndex === ci && selV.index === i);
             overlayEl.appendChild(
@@ -1034,6 +1145,10 @@ export function createOverlayRenderer({
             isSel
           )
         );
+      }
+
+      for (const item of handleItems) {
+        overlayEl.appendChild(renderBezierHandleKnob(item.ax, item.ay, item.hx, item.hy, item.attrs));
       }
       return;
     }
@@ -1339,7 +1454,7 @@ export function createOverlayRenderer({
       const gb = getCombinedBounds(state.drag.previewShapes);
       renderRotateBadge(`${roundNum(gb.w, 0)} × ${roundNum(gb.h, 0)}`, gb.x + gb.w / 2, gb.y + gb.h + 14);
       return;
-    } else if ((state.drag?.kind === 'resize' || state.drag?.kind === 'vertex') && state.drag.previewShape) {
+    } else if ((state.drag?.kind === 'resize' || state.drag?.kind === 'vertex' || state.drag?.kind === 'bezierHandle') && state.drag.previewShape) {
       const ghost = renderShapeToOverlay(state.drag.previewShape, { opacity: 0.88 });
       if (ghost) overlayEl.appendChild(ghost);
       renderSmartGuides();
