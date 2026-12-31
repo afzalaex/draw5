@@ -1607,13 +1607,6 @@ html.is-generative .inspector-footer {
   white-space: nowrap;
 }
 
-.guides-snap-hint {
-  margin: -2px 0 0;
-  font-size: 10px;
-  line-height: 1.3;
-  color: var(--color-text-muted);
-}
-
 .guides-block {
   display: flex;
   flex-direction: column;

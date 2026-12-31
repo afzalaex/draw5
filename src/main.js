@@ -243,7 +243,6 @@ const btnGuides = document.getElementById('btn-guides');
 const btnRulers = document.getElementById('btn-rulers');
 const btnToggleGuidesPanel = document.getElementById('btn-toggle-guides-panel');
 const inspectorGuidesBody = document.getElementById('inspector-guides-body');
-const guidesSnapHintEl = document.getElementById('guides-snap-hint');
 const btnClearGuides = document.getElementById('btn-clear-guides');
 // guidesListEl owned by src/inspector.js
 
@@ -2774,13 +2773,6 @@ btnGrid.addEventListener('click', () => {
   renderOverlay();
 });
 
-function syncSnapHint() {
-  if (!guidesSnapHintEl) return;
-  guidesSnapHintEl.textContent = state.snapToGrid
-    ? 'Grid snap overrides Smart guides.'
-    : 'Drag from rulers to add guides. Hold Ctrl/Cmd while dragging to turn off snap.';
-}
-
 if (btnToggleGuidesPanel && inspectorGuidesBody) {
   btnToggleGuidesPanel.addEventListener('click', () => {
     const isOpen = btnToggleGuidesPanel.getAttribute('aria-expanded') !== 'false';
@@ -2792,7 +2784,6 @@ if (btnToggleGuidesPanel && inspectorGuidesBody) {
 btnSnap.addEventListener('click', () => {
   state.snapToGrid = !state.snapToGrid;
   btnSnap.setAttribute('aria-pressed', String(state.snapToGrid));
-  syncSnapHint();
 });
 
 function syncSmartGuidesButton() {
@@ -4919,7 +4910,6 @@ btnToggleSvg.setAttribute('aria-pressed', String(state.svgOpen));
 syncSmartGuidesButton();
 syncGuidesButton();
 syncRulersButton();
-syncSnapHint();
 rulersCtrl.render();
 applyTheme(state.theme);
 syncInspectorVisibility();
