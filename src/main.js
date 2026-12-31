@@ -476,6 +476,7 @@ const state = {
   starPoints: 5,
   starInner: 45,
   vertexEditMode: false,
+  selectedVertex: null, // { contourIndex: -1 | 0.., index }
   autoRun: true,
   inspectorOpen: window.innerWidth > 960,
   svgOpen: initial.mode !== 'custom',
@@ -793,8 +794,13 @@ function getSelectedShape() {
 }
 
 function setSelection(ids) {
+  const prevId = state.selectedIds.length === 1 ? state.selectedIds[0] : null;
   state.selectedIds = Array.from(new Set(ids));
-  if (state.selectedIds.length !== 1) state.vertexEditMode = false;
+  const nextId = state.selectedIds.length === 1 ? state.selectedIds[0] : null;
+  if (state.selectedIds.length !== 1 || nextId !== prevId) {
+    state.vertexEditMode = false;
+    state.selectedVertex = null;
+  }
   if (!state.selectedIds.includes(state.keyObjectId)) state.keyObjectId = null;
 }
 
@@ -804,7 +810,10 @@ function toggleSelection(id) {
   } else {
     state.selectedIds = [...state.selectedIds, id];
   }
-  if (state.selectedIds.length !== 1) state.vertexEditMode = false;
+  if (state.selectedIds.length !== 1) {
+    state.vertexEditMode = false;
+    state.selectedVertex = null;
+  }
   if (!state.selectedIds.includes(state.keyObjectId)) state.keyObjectId = null;
 }
 
@@ -812,12 +821,16 @@ function clearSelection() {
   state.selectedIds = [];
   state.keyObjectId = null;
   state.vertexEditMode = false;
+  state.selectedVertex = null;
 }
 
 function pruneSelection() {
   const validIds = new Set(getActiveShapes().map((s) => s.id));
   state.selectedIds = state.selectedIds.filter((id) => validIds.has(id));
-  if (state.selectedIds.length !== 1) state.vertexEditMode = false;
+  if (state.selectedIds.length !== 1) {
+    state.vertexEditMode = false;
+    state.selectedVertex = null;
+  }
   if (!state.selectedIds.includes(state.keyObjectId)) state.keyObjectId = null;
 }
 
@@ -873,7 +886,7 @@ function updateMeta() {
   canvasMetaEl.textContent = `${roundNum(state.model.width)} × ${roundNum(state.model.height)} · ${count} ${count === 1 ? 'shape' : 'shapes'}${selSuffix}${fileSuffix}`;
 
   if (state.vertexEditMode) {
-    toolHintEl.textContent = 'Drag vertices · click midpoint + to add · Alt+click to delete · Esc when done';
+    toolHintEl.textContent = 'Click/drag vertex (Del removes, Arrows nudge) · midpoint + adds · Alt+click deletes · Esc done';
   } else if (state.penDraft) {
     const n = state.penDraft.points.length;
     toolHintEl.textContent =
@@ -1530,14 +1543,7 @@ function setActiveDragAlt(altKey) {
         const { width: w, height: h } = getDisplaySize();
         const limit = guide.axis === 'x' ? w : h;
         const previewPos = Number.isFinite(state.drag.previewPos) ? state.drag.previewPos : guide.pos;
-        const inputEl = document.querySelector(`#guides-list input[data-guide-input="${guide.id}"]`);
-        if (nextAlt) {
-          guide.pos = state.drag.origPos;
-          if (inputEl) inputEl.value = String(state.drag.origPos);
-        } else {
-          guide.pos = previewPos;
-          if (inputEl) inputEl.value = String(previewPos);
-        }
+        guide.pos = nextAlt ? state.drag.origPos : previewPos;
         if (state.drag.moved) {
           updateGuideCoordsText(guide.axis, previewPos, nextAlt, limit);
         }
@@ -1681,6 +1687,7 @@ function beginMarquee(event) {
   }
   const start = getCanvasCoords(event, { applySnap: false, clamp: false });
   state.vertexEditMode = false;
+  state.selectedVertex = null;
   const baseIds = event.shiftKey ? [...state.selectedIds] : [];
   if (!event.shiftKey) clearSelection();
   state.drag = {
@@ -1747,11 +1754,9 @@ canvasStageEl.addEventListener('pointerleave', () => {
 
 canvasStageEl.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || state.mode === 'custom') return;
-  const target = event.target;
-  if (sketchFrameEl.contains(target)) return;
-  if (target?.closest?.('.ruler, .ruler-corner, button, input, select, textarea, a, [role="button"], .pen-draft-bar, .custom-banner')) {
-    return;
-  }
+  // Only handle clicks that actually originated on the blank stage backdrop
+  // (avoids detached SVG child targets from overlayEl.innerHTML = '' bubbling here).
+  if (event.target !== canvasStageEl) return;
   if (state.editingTextId) {
     closeCanvasTextEditor();
   }
@@ -1767,74 +1772,175 @@ canvasStageEl.addEventListener('pointerdown', (event) => {
   }
 });
 
+function findVertexAt(shape, clientX, clientY, tolerancePx = 11) {
+  if (!shape || shape.type !== 'path' || !overlayCtrl) return null;
+  const map = overlayCtrl.getOverlayViewportMapping();
+  let best = null;
+  let bestDist = tolerancePx;
+  const checkList = (pts, contourIndex) => {
+    if (!pts) return;
+    for (let i = 0; i < pts.length; i++) {
+      const sx = map.offsetX + pts[i][0] * map.scale;
+      const sy = map.offsetY + pts[i][1] * map.scale;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = { contourIndex, index: i };
+      }
+    }
+  };
+  checkList(shape.points, -1);
+  if (shape.contours?.length) {
+    for (let ci = 0; ci < shape.contours.length; ci++) {
+      checkList(shape.contours[ci], ci);
+    }
+  }
+  return best;
+}
+
+function findInsertEdgeAt(shape, clientX, clientY, tolerancePx = 10) {
+  if (!shape || shape.type !== 'path' || (shape.points || []).length < 2 || shape.points.length > 24 || !overlayCtrl) {
+    return null;
+  }
+  const map = overlayCtrl.getOverlayViewportMapping();
+  const pts = shape.points;
+  const segCount = shape.closed ? pts.length : pts.length - 1;
+  let best = null;
+  let bestDist = tolerancePx;
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / map.scale) continue;
+    const mx = (a[0] + b[0]) / 2;
+    const my = (a[1] + b[1]) / 2;
+    const sx = map.offsetX + mx * map.scale;
+    const sy = map.offsetY + my * map.scale;
+    const d = Math.hypot(clientX - sx, clientY - sy);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function deletePathVertex(shape, contourIndex, vIdx) {
+  if (!shape || shape.type !== 'path') return null;
+  if (contourIndex >= 0 && shape.contours?.[contourIndex]) {
+    const nextContour = shape.contours[contourIndex].filter((_, i) => i !== vIdx);
+    const nextContours = shape.contours.map((c, idx) => (idx === contourIndex ? nextContour : c));
+    const cleaned = nextContours.filter((c) => c.length >= 3);
+    const out = { ...shape };
+    if (cleaned.length > 0) out.contours = cleaned;
+    else delete out.contours;
+    return out;
+  }
+  const pts = shape.points || [];
+  if (pts.length <= 1) return null;
+  const nextPts = pts.filter((_, i) => i !== vIdx);
+  return { ...shape, points: nextPts, closed: nextPts.length >= 3 ? shape.closed : false };
+}
+
+function updatePathVertex(origShape, contourIndex, vIdx, x, y) {
+  if (contourIndex >= 0 && origShape.contours?.[contourIndex]) {
+    const nextContours = origShape.contours.map((c, ci) =>
+      ci === contourIndex ? c.map((p, idx) => (idx === vIdx ? [x, y] : [...p])) : c.map((p) => [...p])
+    );
+    return { ...origShape, contours: nextContours };
+  }
+  const pts = origShape.points.map((p, idx) => (idx === vIdx ? [x, y] : [...p]));
+  return { ...origShape, points: pts };
+}
+
 overlayEl.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || state.mode === 'custom') return;
 
-  // Direct handle hit check (vertex insert/edit or transform handles take priority over guides)
-  const insertEdgeAttr = event.target?.getAttribute?.('data-insert-edge');
-  if (insertEdgeAttr !== null && insertEdgeAttr !== undefined) {
-    const selected = getSelectedShape();
-    if (selected && selected.type === 'path' && (selected.points || []).length >= 2) {
-      const edgeIdx = Number(insertEdgeAttr);
-      const a = selected.points[edgeIdx];
-      const b = selected.points[(edgeIdx + 1) % selected.points.length];
-      const mx = roundNum((a[0] + b[0]) / 2, 0);
-      const my = roundNum((a[1] + b[1]) / 2, 0);
-      const nextPts = selected.points.map((p) => [...p]);
-      nextPts.splice(edgeIdx + 1, 0, [mx, my]);
-      const inserted = { ...selected, points: nextPts };
-      pushHistory();
-      const shapes = getActiveShapes();
-      const idx = shapes.findIndex((s) => s.id === selected.id);
-      if (idx !== -1) shapes[idx] = inserted;
-      overlayEl.setPointerCapture(event.pointerId);
-      state.drag = {
-        kind: 'vertex',
-        pointerId: event.pointerId,
-        index: edgeIdx + 1,
-        origShape: inserted,
-        previewShape: inserted,
-        moved: true,
-      };
-      renderOverlay();
-      return;
-    }
-  }
-
-  const vertexAttr = event.target?.getAttribute?.('data-vertex-index');
-  if (vertexAttr !== null && vertexAttr !== undefined) {
+  // Vertex edit hits (both direct target and generous coordinate fallback) take priority in vertex edit mode
+  if (state.tool === 'select' && state.vertexEditMode) {
     const selected = getSelectedShape();
     if (selected && selected.type === 'path') {
-      const vIdx = Number(vertexAttr);
-      if (event.altKey && (selected.points || []).length > 1) {
-        pushHistory();
-        const nextPts = selected.points.filter((_, i) => i !== vIdx);
-        const updated = { ...selected, points: nextPts, closed: nextPts.length >= 3 ? selected.closed : false };
-        const shapes = getActiveShapes();
-        const idx = shapes.findIndex((s) => s.id === selected.id);
-        if (idx !== -1) shapes[idx] = updated;
-        applyActiveChange({ previewShape: updated });
+      const targetVertexEl = event.target?.closest?.('[data-vertex-index]');
+      const vHit = targetVertexEl
+        ? {
+            contourIndex: Number(targetVertexEl.getAttribute('data-contour-index') ?? -1),
+            index: Number(targetVertexEl.getAttribute('data-vertex-index')),
+          }
+        : findVertexAt(selected, event.clientX, event.clientY, 11);
+
+      if (vHit && Number.isFinite(vHit.index)) {
+        if (event.altKey) {
+          const updated = deletePathVertex(selected, vHit.contourIndex, vHit.index);
+          if (updated) {
+            pushHistory();
+            const shapes = getActiveShapes();
+            const idx = shapes.findIndex((s) => s.id === selected.id);
+            if (idx !== -1) shapes[idx] = updated;
+            state.selectedVertex = null;
+            applyActiveChange({ previewShape: updated });
+          }
+          return;
+        }
+        state.selectedVertex = { contourIndex: vHit.contourIndex, index: vHit.index };
+        try {
+          overlayEl.setPointerCapture(event.pointerId);
+        } catch (_) {}
+        state.drag = {
+          kind: 'vertex',
+          pointerId: event.pointerId,
+          contourIndex: vHit.contourIndex,
+          index: vHit.index,
+          origShape: cloneShape(selected),
+          previewShape: cloneShape(selected),
+          moved: false,
+        };
+        renderOverlay();
         return;
       }
-      overlayEl.setPointerCapture(event.pointerId);
-      state.drag = {
-        kind: 'vertex',
-        pointerId: event.pointerId,
-        index: vIdx,
-        origShape: selected,
-        previewShape: selected,
-        moved: false,
-      };
-      return;
+
+      const targetInsertEl = event.target?.closest?.('[data-insert-edge]');
+      const edgeIdx = targetInsertEl
+        ? Number(targetInsertEl.getAttribute('data-insert-edge'))
+        : findInsertEdgeAt(selected, event.clientX, event.clientY, 10);
+      if (edgeIdx !== null && Number.isFinite(edgeIdx) && (selected.points || []).length >= 2) {
+        const a = selected.points[edgeIdx];
+        const b = selected.points[(edgeIdx + 1) % selected.points.length];
+        const mx = roundNum((a[0] + b[0]) / 2, 0);
+        const my = roundNum((a[1] + b[1]) / 2, 0);
+        const nextPts = selected.points.map((p) => [...p]);
+        nextPts.splice(edgeIdx + 1, 0, [mx, my]);
+        const inserted = { ...selected, points: nextPts };
+        pushHistory();
+        const shapes = getActiveShapes();
+        const idx = shapes.findIndex((s) => s.id === selected.id);
+        if (idx !== -1) shapes[idx] = inserted;
+        state.selectedVertex = { contourIndex: -1, index: edgeIdx + 1 };
+        try {
+          overlayEl.setPointerCapture(event.pointerId);
+        } catch (_) {}
+        state.drag = {
+          kind: 'vertex',
+          pointerId: event.pointerId,
+          contourIndex: -1,
+          index: edgeIdx + 1,
+          origShape: cloneShape(inserted),
+          previewShape: cloneShape(inserted),
+          moved: true,
+        };
+        renderOverlay();
+        return;
+      }
     }
   }
 
-  const handleAttr = event.target?.getAttribute?.('data-handle');
+  const handleEl = state.tool === 'select' ? event.target?.closest?.('[data-handle]') : null;
+  const handleAttr = handleEl?.getAttribute?.('data-handle');
   if (handleAttr) {
     const selectedShapes = getSelectedShapes();
     const isGroup = selectedShapes.length > 1;
     if (selectedShapes.length > 0) {
-      overlayEl.setPointerCapture(event.pointerId);
+      try {
+        overlayEl.setPointerCapture(event.pointerId);
+      } catch (_) {}
       const pt = getCanvasCoords(event, { applySnap: false });
       if (handleAttr === 'rotate') {
         const pivot = getTransformPivot(selectedShapes);
@@ -1872,24 +1978,16 @@ overlayEl.addEventListener('pointerdown', (event) => {
         kind: 'resize',
         pointerId: event.pointerId,
         handle: handleAttr,
-        origShape: selected,
-        previewShape: selected,
+        origShape: cloneShape(selected),
+        previewShape: cloneShape(selected),
         moved: false,
       };
       return;
     }
   }
 
-  // If closing an active Pen path by clicking its start anchor, let Pen win
-  const closingPenDraft = (() => {
-    if (state.tool !== 'pen' || !state.penDraft || state.penDraft.points.length < 3) return false;
-    const pt = getCanvasCoords(event, { applySnap: true });
-    const first = state.penDraft.points[0];
-    return Math.hypot(pt.x - first[0], pt.y - first[1]) <= 14;
-  })();
-
-  // User guide hit check (coordinate-based so it works reliably from any tool)
-  if (!closingPenDraft) {
+  // Existing manual guides are only draggable in Select tool so shape/draw tools can start right on a guide
+  if (state.tool === 'select') {
     const attrId = event.target?.getAttribute?.('data-guide-id');
     const hitGuide =
       findUserGuideAt(event.clientX, event.clientY, 10) ||
@@ -1974,7 +2072,9 @@ overlayEl.addEventListener('pointerdown', (event) => {
       beginMarquee(event);
       return;
     }
-    overlayEl.setPointerCapture(event.pointerId);
+    try {
+      overlayEl.setPointerCapture(event.pointerId);
+    } catch (_) {}
 
     state.altPressed = Boolean(event.altKey);
     const keyCandidateId =
@@ -1988,7 +2088,10 @@ overlayEl.addEventListener('pointerdown', (event) => {
         const allIn = groupedIds.every((id) => isSelected(id));
         if (allIn) {
           state.selectedIds = state.selectedIds.filter((id) => !groupedIds.includes(id));
-          if (state.selectedIds.length !== 1) state.vertexEditMode = false;
+          if (state.selectedIds.length !== 1) {
+    state.vertexEditMode = false;
+    state.selectedVertex = null;
+  }
           if (!state.selectedIds.includes(state.keyObjectId)) state.keyObjectId = null;
         } else {
           setSelection([...state.selectedIds, ...groupedIds]);
@@ -2026,7 +2129,9 @@ overlayEl.addEventListener('pointerdown', (event) => {
   }
 
   if (state.tool === 'text') {
-    overlayEl.setPointerCapture(event.pointerId);
+    try {
+      overlayEl.setPointerCapture(event.pointerId);
+    } catch (_) {}
     event.preventDefault();
     const style = currentStyleForTool('text');
     const shape = {
@@ -2058,7 +2163,9 @@ overlayEl.addEventListener('pointerdown', (event) => {
   }
 
   const style = currentStyleForTool(state.tool);
-  overlayEl.setPointerCapture(event.pointerId);
+  try {
+    overlayEl.setPointerCapture(event.pointerId);
+  } catch (_) {}
   const isFreehandStart = state.tool === 'pencil' || state.tool === 'brush';
   if (!isFreehandStart && canSmartSnap(event)) {
     const snapped = snapPointToGuides(pt, []);
@@ -2100,11 +2207,12 @@ overlayEl.addEventListener('dblclick', (event) => {
     finishPenDraft({ closed: false });
     return;
   }
+  if (state.tool !== 'select') return;
   const attrId = event.target?.getAttribute?.('data-guide-id');
   const hitGuide =
     findUserGuideAt(event.clientX, event.clientY, 10) ||
     (attrId ? state.userGuides.find((g) => g.id === attrId) : null);
-  if (hitGuide) {
+  if (hitGuide && !state.vertexEditMode) {
     state.userGuides = state.userGuides.filter((g) => g.id !== hitGuide.id);
     if (state.hoveredGuideId === hitGuide.id) state.hoveredGuideId = null;
     overlayEl.style.cursor = '';
@@ -2114,21 +2222,26 @@ overlayEl.addEventListener('dblclick', (event) => {
     renderOverlay();
     return;
   }
-  if (state.tool === 'select') {
-    const pt = getCanvasCoords(event);
-    const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
-    if (hit && hit.type === 'text') {
-      event.preventDefault();
-      openCanvasTextEditor(hit, { selectAll: false, recordUndo: true });
-      return;
-    }
-    if (hit && hit.type === 'path') {
+  const pt = getCanvasCoords(event);
+  const hit = hitTestShapes(getActiveShapes(), pt.x, pt.y);
+  if (hit && hit.type === 'text') {
+    event.preventDefault();
+    openCanvasTextEditor(hit, { selectAll: false, recordUndo: true });
+    return;
+  }
+  if (hit && hit.type === 'path') {
+    if (state.vertexEditMode && state.selectedIds.length === 1 && state.selectedIds[0] === hit.id) {
+      if (findVertexAt(hit, event.clientX, event.clientY, 11)) return;
+      state.vertexEditMode = false;
+      state.selectedVertex = null;
+    } else {
       setSelection([hit.id]);
-      state.vertexEditMode = !state.vertexEditMode;
-      syncStyleControlsFromSelection();
-      updateMeta();
-      renderOverlay();
+      state.vertexEditMode = true;
+      state.selectedVertex = null;
     }
+    syncStyleControlsFromSelection();
+    updateMeta();
+    renderOverlay();
   }
 });
 
@@ -2186,10 +2299,11 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (!state.drag) {
-    const onHandle =
-      Boolean(event.target?.hasAttribute?.('data-handle')) ||
-      Boolean(event.target?.hasAttribute?.('data-vertex-index'));
-    const hoveredGuide = onHandle ? null : findUserGuideAt(event.clientX, event.clientY, 10);
+    const onHandle = Boolean(
+      event.target?.closest?.('[data-handle], [data-vertex-index], [data-insert-edge]')
+    );
+    const hoveredGuide =
+      !onHandle && state.tool === 'select' ? findUserGuideAt(event.clientX, event.clientY, 10) : null;
     const nextHoverId = hoveredGuide ? hoveredGuide.id : null;
     const hitShape =
       !hoveredGuide && !onHandle && state.tool === 'select'
@@ -2198,14 +2312,16 @@ overlayEl.addEventListener('pointermove', (event) => {
     lastOverlayHover = { over: true, onHandle, onShape: hitShape, guideId: nextHoverId };
     syncCanvasCursor();
     const isHoverSmartTool =
-      state.tool === 'pen' ||
-      state.tool === 'rect' ||
-      state.tool === 'ellipse' ||
-      state.tool === 'circle' ||
-      state.tool === 'line' ||
-      state.tool === 'polygon' ||
-      state.tool === 'star' ||
-      state.tool === 'select';
+      !state.editingTextId &&
+      !state.vertexEditMode &&
+      (state.tool === 'pen' ||
+        state.tool === 'rect' ||
+        state.tool === 'ellipse' ||
+        state.tool === 'circle' ||
+        state.tool === 'line' ||
+        state.tool === 'polygon' ||
+        state.tool === 'star' ||
+        state.tool === 'select');
     if (isHoverSmartTool && !hoveredGuide && !onHandle) {
       const prevKey = `${state.smartGuides.length}|${state.smartHover?.label || ''}|${state.smartHover?.x || ''}|${state.smartHover?.y || ''}`;
       if (canSmartSnap(event)) {
@@ -2252,20 +2368,34 @@ overlayEl.addEventListener('pointermove', (event) => {
   if (state.drag.kind === 'vertex') {
     const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
     let pt = getCanvasCoords(event, { applySnap: !bypassSnap });
+    const ci = state.drag.contourIndex ?? -1;
     if (canSmartSnap(event)) {
-      const siblingPts = state.drag.origShape.points.filter((_, idx) => idx !== state.drag.index);
+      const siblingPts = [];
+      if (ci >= 0 && state.drag.origShape.contours?.[ci]) {
+        state.drag.origShape.contours[ci].forEach((p, idx) => {
+          if (idx !== state.drag.index) siblingPts.push(p);
+        });
+        (state.drag.origShape.points || []).forEach((p) => siblingPts.push(p));
+      } else {
+        state.drag.origShape.points.forEach((p, idx) => {
+          if (idx !== state.drag.index) siblingPts.push(p);
+        });
+      }
       const snapped = snapPointToGuides(pt, [state.drag.origShape.id], { extraPoints: siblingPts });
       pt = { x: roundNum(snapped.x, 0), y: roundNum(snapped.y, 0) };
       state.smartGuides = snapped.guides;
       state.spacingGuides = [];
       state.smartHover = snapped.hover || null;
-      state.smartReadout = null;
+      state.smartReadout = { x: pt.x, y: pt.y, text: `x: ${pt.x}  y: ${pt.y}` };
     } else {
       clearSmartGuides();
     }
-    const pts = state.drag.origShape.points.map((p, idx) => (idx === state.drag.index ? [pt.x, pt.y] : [...p]));
-    state.drag.moved = true;
-    state.drag.previewShape = { ...state.drag.origShape, points: pts };
+    const origArr = ci >= 0 ? state.drag.origShape.contours?.[ci] : state.drag.origShape.points;
+    const origPt = origArr?.[state.drag.index];
+    if (!origPt || Math.hypot(pt.x - origPt[0], pt.y - origPt[1]) >= 1) {
+      state.drag.moved = true;
+    }
+    state.drag.previewShape = updatePathVertex(state.drag.origShape, ci, state.drag.index, pt.x, pt.y);
     renderOverlay();
     return;
   }
@@ -2391,7 +2521,8 @@ overlayEl.addEventListener('pointermove', (event) => {
       dx = Math.round(dx / step) * step;
       dy = Math.round(dy / step) * step;
     }
-    if (Math.hypot(dx, dy) > 1) state.drag.moved = true;
+    const moveDeadZone = 3 / Math.max(0.2, overlayCtrl?.getOverlayStrokeScale?.() || 1);
+    if (Math.hypot(dx, dy) > moveDeadZone) state.drag.moved = true;
     let movedShapes = state.drag.origShapes.map((s) => translateShape(s, dx, dy));
     if (canSmartSnap(event)) {
       const cb = getCombinedBounds(movedShapes);
@@ -3336,6 +3467,7 @@ btnEditVertices.addEventListener('click', () => {
   const shape = getSelectedShape();
   if (!shape || shape.type !== 'path') return;
   state.vertexEditMode = !state.vertexEditMode;
+  if (!state.vertexEditMode) state.selectedVertex = null;
   syncInspector();
   updateMeta();
   renderOverlay();
@@ -4612,6 +4744,17 @@ window.addEventListener('keydown', (event) => {
       const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
       pushHistory();
       const shapes = getActiveShapes();
+      if (state.vertexEditMode && selected.length === 1 && selected[0].type === 'path' && state.selectedVertex) {
+        const idx = shapes.findIndex((s) => s.id === selected[0].id);
+        const ci = state.selectedVertex.contourIndex ?? -1;
+        const vi = state.selectedVertex.index;
+        const arr = ci >= 0 ? selected[0].contours?.[ci] : selected[0].points;
+        if (idx !== -1 && arr?.[vi]) {
+          shapes[idx] = updatePathVertex(selected[0], ci, vi, arr[vi][0] + dx, arr[vi][1] + dy);
+          applyActiveChange({ run: true, previewShape: shapes[idx] });
+          return;
+        }
+      }
       const idSet = new Set(state.selectedIds);
       for (let i = 0; i < shapes.length; i++) {
         if (idSet.has(shapes[i].id)) shapes[i] = translateShape(shapes[i], dx, dy);
@@ -4717,6 +4860,7 @@ window.addEventListener('keydown', (event) => {
         renderOverlay();
       } else if (state.vertexEditMode) {
         state.vertexEditMode = false;
+        state.selectedVertex = null;
         syncInspector();
         updateMeta();
         renderOverlay();
@@ -4732,6 +4876,20 @@ window.addEventListener('keydown', (event) => {
       if (state.tool === 'pen' && state.penDraft) {
         event.preventDefault();
         undoPenPoint();
+      } else if (state.vertexEditMode && state.selectedVertex && state.selectedIds.length === 1) {
+        event.preventDefault();
+        const selected = getSelectedShape();
+        if (selected && selected.type === 'path') {
+          const updated = deletePathVertex(selected, state.selectedVertex.contourIndex, state.selectedVertex.index);
+          if (updated) {
+            pushHistory();
+            const shapes = getActiveShapes();
+            const idx = shapes.findIndex((s) => s.id === selected.id);
+            if (idx !== -1) shapes[idx] = updated;
+            state.selectedVertex = null;
+            applyActiveChange({ previewShape: updated });
+          }
+        }
       } else if (state.selectedIds.length > 0) {
         event.preventDefault();
         deleteSelected();

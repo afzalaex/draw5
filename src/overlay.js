@@ -757,19 +757,33 @@ export function createOverlayRenderer({
     return roundNum(7 / scale, 1);
   }
 
-  function renderHandleSquare(cx, cy, cursor, dataAttrs = {}, accent = false) {
+  function renderHandleSquare(cx, cy, cursor, dataAttrs = {}, accent = false, isSelected = false) {
     const sz = getHandleSize();
-    return createSvgEl('rect', {
-      x: cx - sz / 2,
-      y: cy - sz / 2,
-      width: sz,
-      height: sz,
-      fill: accent ? '#e0475b' : '#000000',
-      stroke: '#ffffff',
-      'stroke-width': sz * 0.22,
-      style: `cursor: ${cursor}`,
-      ...dataAttrs,
-    });
+    const hitSz = roundNum(sz * 2.3, 1);
+    const g = createSvgEl('g', { style: `cursor: ${cursor}`, ...dataAttrs });
+    g.appendChild(
+      createSvgEl('rect', {
+        x: cx - hitSz / 2,
+        y: cy - hitSz / 2,
+        width: hitSz,
+        height: hitSz,
+        fill: 'transparent',
+        ...dataAttrs,
+      })
+    );
+    g.appendChild(
+      createSvgEl('rect', {
+        x: cx - sz / 2,
+        y: cy - sz / 2,
+        width: sz,
+        height: sz,
+        fill: isSelected ? '#ffffff' : accent ? '#e0475b' : '#000000',
+        stroke: isSelected ? '#e0475b' : '#ffffff',
+        'stroke-width': roundNum(sz * (isSelected ? 0.3 : 0.22), 2),
+        'pointer-events': 'none',
+      })
+    );
+    return g;
   }
 
   function renderCenterDot(x, y) {
@@ -888,13 +902,22 @@ export function createOverlayRenderer({
       createSvgEl('circle', {
         cx: topMidX,
         cy: stemY2,
+        r: roundNum(rotHandleR * 1.9, 2),
+        fill: 'transparent',
+        style: 'cursor: grab',
+        'data-handle': 'rotate',
+        ...(isGroup ? { 'data-group-handle': '1' } : {}),
+      })
+    );
+    g.appendChild(
+      createSvgEl('circle', {
+        cx: topMidX,
+        cy: stemY2,
         r: rotHandleR,
         fill: '#e0475b',
         stroke: '#ffffff',
         'stroke-width': roundNum(sz * 0.2, 2),
-        style: 'cursor: grab',
-        'data-handle': 'rotate',
-        ...(isGroup ? { 'data-group-handle': '1' } : {}),
+        'pointer-events': 'none',
       })
     );
 
@@ -921,6 +944,7 @@ export function createOverlayRenderer({
     if (state.vertexEditMode && shape.type === 'path') {
       const pts = shape.points || [];
       const scale = getOverlayStrokeScale();
+      const selV = state.selectedVertex;
       if (pts.length >= 2) {
         overlayEl.appendChild(
           createSvgEl(shape.closed ? 'polygon' : 'polyline', {
@@ -935,28 +959,80 @@ export function createOverlayRenderer({
 
         const segCount = shape.closed ? pts.length : pts.length - 1;
         const midR = roundNum(4.5 / scale, 2);
-        for (let i = 0; i < segCount; i++) {
-          const a = pts[i];
-          const b = pts[(i + 1) % pts.length];
-          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / scale) continue;
+        const midHitR = roundNum(9 / scale, 2);
+        if (pts.length <= 24) {
+          for (let i = 0; i < segCount; i++) {
+            const a = pts[i];
+            const b = pts[(i + 1) % pts.length];
+            if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24 / scale) continue;
+            const mx = (a[0] + b[0]) / 2;
+            const my = (a[1] + b[1]) / 2;
+            overlayEl.appendChild(
+              createSvgEl('circle', {
+                cx: mx,
+                cy: my,
+                r: midHitR,
+                fill: 'transparent',
+                style: 'cursor: copy',
+                'data-insert-edge': String(i),
+              })
+            );
+            overlayEl.appendChild(
+              createSvgEl('circle', {
+                cx: mx,
+                cy: my,
+                r: midR,
+                fill: '#000000',
+                stroke: '#e0475b',
+                'stroke-width': roundNum(1.2 / scale, 2),
+                'pointer-events': 'none',
+              })
+            );
+          }
+        }
+      }
+
+      if (shape.contours?.length) {
+        for (let ci = 0; ci < shape.contours.length; ci++) {
+          const c = shape.contours[ci];
+          if (!c || c.length < 2) continue;
           overlayEl.appendChild(
-            createSvgEl('circle', {
-              cx: (a[0] + b[0]) / 2,
-              cy: (a[1] + b[1]) / 2,
-              r: midR,
-              fill: '#000000',
+            createSvgEl('polygon', {
+              points: c.map(([x, y]) => `${x},${y}`).join(' '),
+              fill: 'none',
               stroke: '#e0475b',
               'stroke-width': roundNum(1.2 / scale, 2),
-              style: 'cursor: copy',
-              'data-insert-edge': String(i),
+              'stroke-dasharray': `${roundNum(3 / scale, 1)} ${roundNum(3 / scale, 1)}`,
+              'pointer-events': 'none',
             })
           );
+          for (let i = 0; i < c.length; i++) {
+            const isSel = Boolean(selV && selV.contourIndex === ci && selV.index === i);
+            overlayEl.appendChild(
+              renderHandleSquare(
+                c[i][0],
+                c[i][1],
+                'move',
+                { 'data-vertex-index': String(i), 'data-contour-index': String(ci) },
+                true,
+                isSel
+              )
+            );
+          }
         }
       }
 
       for (let i = 0; i < pts.length; i++) {
+        const isSel = Boolean(selV && selV.contourIndex === -1 && selV.index === i);
         overlayEl.appendChild(
-          renderHandleSquare(pts[i][0], pts[i][1], 'crosshair', { 'data-vertex-index': String(i) }, true)
+          renderHandleSquare(
+            pts[i][0],
+            pts[i][1],
+            'move',
+            { 'data-vertex-index': String(i), 'data-contour-index': '-1' },
+            true,
+            isSel
+          )
         );
       }
       return;
