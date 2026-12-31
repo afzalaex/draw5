@@ -234,6 +234,7 @@ const starInnerWrapEl = document.getElementById('star-inner-wrap');
 const starInnerInput = document.getElementById('star-inner');
 const btnGrid = document.getElementById('btn-grid');
 const btnSnap = document.getElementById('btn-snap');
+const btnSmartGuides = document.getElementById('btn-smart-guides');
 const btnGuides = document.getElementById('btn-guides');
 const btnAddVGuide = document.getElementById('btn-add-v-guide');
 const btnAddHGuide = document.getElementById('btn-add-h-guide');
@@ -415,6 +416,7 @@ function loadInitialState() {
           overlayShapes,
           userGuides: sanitizeUserGuides(parsed.userGuides),
           showGuides: parsed.showGuides !== false,
+          smartGuidesEnabled: parsed.smartGuidesEnabled !== false,
           generativeCode:
             typeof parsed.generativeCode === 'string' && parsed.generativeCode.trim()
               ? parsed.generativeCode
@@ -432,6 +434,7 @@ function loadInitialState() {
     overlayShapes: [],
     userGuides: [],
     showGuides: true,
+    smartGuidesEnabled: true,
     generativeCode: DEFAULT_GENERATIVE_CODE,
     code: modelToP5(starter),
     mode: 'model',
@@ -471,12 +474,14 @@ const state = {
   showGrid: false,
   snapToGrid: false,
   showGuides: initial.showGuides,
+  smartGuidesEnabled: initial.smartGuidesEnabled,
   userGuides: initial.userGuides,
   selectedGuideIds: [],
   guideAlignTo: 'canvas', // 'canvas' | 'objects' | 'key'
   keyGuideId: null,
   hoveredGuideId: null,
   smartGuides: [],
+  spacingGuides: [],
   clipboard: [],
   pasteCount: 0,
   gridStep: 20,
@@ -553,8 +558,22 @@ const buildDraftShape = (tool, start, curr, points, style, shiftKey = false) =>
 const renderOverlay = () => overlayCtrl?.renderOverlay();
 const findUserGuideAt = (cx, cy, tol) => overlayCtrl?.findUserGuideAt(cx, cy, tol) || null;
 const updateGuideVisualInPlace = (guide) => overlayCtrl?.updateGuideVisualInPlace(guide);
-const computeSmartSnap = (bounds, excludeIds) => overlayCtrl?.computeSmartSnap(bounds, excludeIds) || { dx: 0, dy: 0, guides: [] };
-const snapPointToGuides = (pt, excludeIds) => overlayCtrl?.snapPointToGuides(pt, excludeIds) || { x: pt.x, y: pt.y, guides: [] };
+const computeSmartSnap = (bounds, excludeIds, opts) =>
+  overlayCtrl?.computeSmartSnap(bounds, excludeIds, opts) || { dx: 0, dy: 0, guides: [], spacingGuides: [] };
+const snapPointToGuides = (pt, excludeIds, opts) =>
+  overlayCtrl?.snapPointToGuides(pt, excludeIds, opts) || {
+    x: pt.x,
+    y: pt.y,
+    guides: [],
+    snappedX: false,
+    snappedY: false,
+  };
+const clearSmartGuides = () => {
+  state.smartGuides = [];
+  state.spacingGuides = [];
+};
+const canSmartSnap = (event) =>
+  Boolean(state.smartGuidesEnabled && !state.snapToGrid && !(event?.ctrlKey || event?.metaKey));
 
 const syncInspectorVisibility = () => inspectorCtrl?.syncInspectorVisibility();
 const setInspectorOpen = (open) => inspectorCtrl?.setInspectorOpen(open);
@@ -581,6 +600,7 @@ function persistState() {
         overlayShapes: state.overlayShapes,
         userGuides: state.userGuides,
         showGuides: state.showGuides,
+        smartGuidesEnabled: state.smartGuidesEnabled,
         generativeCode: state.generativeCode,
         code: jsEditor.getValue(),
         mode: state.mode,
@@ -1417,6 +1437,7 @@ function undoPenPoint() {
 function finishPenDraft({ closed = false } = {}) {
   const draft = state.penDraft;
   state.penDraft = null;
+  clearSmartGuides();
   const minPts = closed ? 3 : 1;
   if (!draft || draft.points.length < minPts) {
     updateMeta();
@@ -1461,10 +1482,6 @@ function setActiveDragAlt(altKey) {
   if (state.drag?.kind === 'move') {
     if (state.drag.altDuplicate !== nextAlt) {
       state.drag.altDuplicate = nextAlt;
-      if (nextAlt && state.smartGuides.length > 0) {
-        state.smartGuides = [];
-        renderOverlay();
-      }
     }
     syncCanvasCursor();
     return;
@@ -1508,9 +1525,29 @@ function onGuideWindowMove(event) {
   state.altPressed = isDup;
   const altChanged = isDup !== state.drag.altDuplicate;
   state.drag.altDuplicate = isDup;
-  const pt = getCanvasCoords(event, { applySnap: state.snapToGrid });
-  const pos = guide.axis === 'x' ? pt.x : pt.y;
-  if (pos === state.drag.origPos && !state.drag.moved && !altChanged) return;
+  const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+  const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !bypassSnap });
+  let pos = guide.axis === 'x' ? pt.x : pt.y;
+  const hadSmart = state.smartGuides.length > 0;
+  if (canSmartSnap(event)) {
+    const snapped = snapPointToGuides(
+      guide.axis === 'x' ? { x: pos, y: 0 } : { x: 0, y: pos },
+      [],
+      {
+        snapX: guide.axis === 'x',
+        snapY: guide.axis === 'y',
+        enableUserGuides: false,
+        canvasQuarters: true,
+      }
+    );
+    pos = roundNum(guide.axis === 'x' ? snapped.x : snapped.y, 0);
+    state.smartGuides = snapped.guides;
+    state.spacingGuides = [];
+  } else {
+    clearSmartGuides();
+  }
+  const smartChanged = hadSmart || state.smartGuides.length > 0;
+  if (pos === state.drag.origPos && !state.drag.moved && !altChanged && !smartChanged) return;
   if (pos !== state.drag.origPos) state.drag.moved = true;
   state.drag.previewPos = pos;
   const limit = guide.axis === 'x' ? w : h;
@@ -1524,7 +1561,7 @@ function onGuideWindowMove(event) {
   }
   if (state.drag.moved) updateGuideCoordsText(guide.axis, pos, isDup, limit);
   syncCanvasCursor();
-  if (isDup || altChanged) {
+  if (isDup || altChanged || smartChanged) {
     renderOverlay();
   } else {
     updateGuideVisualInPlace(guide);
@@ -1809,7 +1846,18 @@ overlayEl.addEventListener('pointerdown', (event) => {
 
   // Pen tool click-to-place anchor points (click start point to close polygon; Shift snaps 45°)
   if (state.tool === 'pen') {
-    const rawPt = getCanvasCoords(event, { applySnap: true });
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+    let rawPt = getCanvasCoords(event, { applySnap: !bypassSnap });
+    if (canSmartSnap(event)) {
+      const snapped = snapPointToGuides(rawPt, [], {
+        extraPoints: state.penDraft ? state.penDraft.points : [],
+      });
+      rawPt = { x: roundNum(snapped.x, 0), y: roundNum(snapped.y, 0) };
+      state.smartGuides = snapped.guides;
+      state.spacingGuides = [];
+    } else {
+      clearSmartGuides();
+    }
     if (!state.penDraft) {
       clearSelection();
       state.penDraft = { points: [[rawPt.x, rawPt.y]], hover: rawPt, closingHover: false };
@@ -1834,8 +1882,9 @@ overlayEl.addEventListener('pointerdown', (event) => {
     return;
   }
 
-  const pt = getCanvasCoords(event, {
-    applySnap: state.tool !== 'select' && state.tool !== 'pencil' && state.tool !== 'brush',
+  const bypassDownSnap = Boolean(event.ctrlKey || event.metaKey);
+  let pt = getCanvasCoords(event, {
+    applySnap: !bypassDownSnap && state.tool !== 'select' && state.tool !== 'pencil' && state.tool !== 'brush',
   });
 
   if (state.tool === 'select') {
@@ -1930,6 +1979,15 @@ overlayEl.addEventListener('pointerdown', (event) => {
 
   const style = currentStyleForTool(state.tool);
   overlayEl.setPointerCapture(event.pointerId);
+  const isFreehandStart = state.tool === 'pencil' || state.tool === 'brush';
+  if (!isFreehandStart && canSmartSnap(event)) {
+    const snapped = snapPointToGuides(pt, []);
+    pt = { x: roundNum(snapped.x, 0), y: roundNum(snapped.y, 0) };
+    state.smartGuides = snapped.guides;
+    state.spacingGuides = [];
+  } else {
+    clearSmartGuides();
+  }
   const now = performance.now();
   const points =
     state.tool === 'pencil'
@@ -1952,7 +2010,7 @@ overlayEl.addEventListener('pointerdown', (event) => {
     style,
     preview: initialPreview,
   };
-  if (initialPreview) renderOverlay();
+  if (initialPreview || state.smartGuides.length > 0) renderOverlay();
 });
 
 overlayEl.addEventListener('dblclick', (event) => {
@@ -2006,12 +2064,22 @@ overlayEl.addEventListener('pointermove', (event) => {
   if (state.penDraft) {
     lastOverlayHover = { over: true, onHandle: false, onShape: false, guideId: null };
     syncCanvasCursor();
-    const snapPt = getCanvasCoords(event, { applySnap: true });
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+    let snapPt = getCanvasCoords(event, { applySnap: !bypassSnap });
+    if (canSmartSnap(event)) {
+      const snapped = snapPointToGuides(snapPt, [], { extraPoints: state.penDraft.points });
+      snapPt = { x: roundNum(snapped.x, 0), y: roundNum(snapped.y, 0) };
+      state.smartGuides = snapped.guides;
+      state.spacingGuides = [];
+    } else {
+      clearSmartGuides();
+    }
     const first = state.penDraft.points[0];
     const last = state.penDraft.points[state.penDraft.points.length - 1];
     const nearClose =
       state.penDraft.points.length >= 3 && Math.hypot(snapPt.x - first[0], snapPt.y - first[1]) <= 16;
     state.penDraft.closingHover = nearClose;
+    if (nearClose) clearSmartGuides();
     state.penDraft.hover = nearClose ? { x: first[0], y: first[1] } : snapPenPoint(last, snapPt, event.shiftKey);
     renderOverlay();
     return;
@@ -2029,6 +2097,25 @@ overlayEl.addEventListener('pointermove', (event) => {
         : false;
     lastOverlayHover = { over: true, onHandle, onShape: hitShape, guideId: nextHoverId };
     syncCanvasCursor();
+    if (state.tool === 'pen' && !hoveredGuide && !onHandle) {
+      const prevHad = state.smartGuides.length > 0;
+      if (canSmartSnap(event)) {
+        const snapped = snapPointToGuides(rawPt, []);
+        state.smartGuides = snapped.guides;
+        state.spacingGuides = [];
+      } else {
+        clearSmartGuides();
+      }
+      if (prevHad || state.smartGuides.length > 0 || nextHoverId !== state.hoveredGuideId) {
+        state.hoveredGuideId = nextHoverId;
+        renderOverlay();
+        return;
+      }
+    } else if (state.smartGuides.length > 0 || state.spacingGuides.length > 0) {
+      clearSmartGuides();
+      renderOverlay();
+      return;
+    }
     if (nextHoverId !== state.hoveredGuideId) {
       state.hoveredGuideId = nextHoverId;
       renderOverlay();
@@ -2049,7 +2136,17 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (state.drag.kind === 'vertex') {
-    const pt = getCanvasCoords(event, { applySnap: true });
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+    let pt = getCanvasCoords(event, { applySnap: !bypassSnap });
+    if (canSmartSnap(event)) {
+      const siblingPts = state.drag.origShape.points.filter((_, idx) => idx !== state.drag.index);
+      const snapped = snapPointToGuides(pt, [state.drag.origShape.id], { extraPoints: siblingPts });
+      pt = { x: roundNum(snapped.x, 0), y: roundNum(snapped.y, 0) };
+      state.smartGuides = snapped.guides;
+      state.spacingGuides = [];
+    } else {
+      clearSmartGuides();
+    }
     const pts = state.drag.origShape.points.map((p, idx) => (idx === state.drag.index ? [pt.x, pt.y] : [...p]));
     state.drag.moved = true;
     state.drag.previewShape = { ...state.drag.origShape, points: pts };
@@ -2073,13 +2170,26 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (state.drag.kind === 'groupResize') {
-    const pt = getCanvasCoords(event, { applySnap: true });
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+    let pt = getCanvasCoords(event, { applySnap: !bypassSnap });
     const b = state.drag.origBounds;
     const h = state.drag.handle;
     const hasW = h.includes('w');
     const hasE = h.includes('e');
     const hasN = h.includes('n');
     const hasS = h.includes('s');
+    if (canSmartSnap(event)) {
+      const excludeIds = state.drag.origShapes.map((s) => s.id);
+      const snapped = snapPointToGuides(pt, excludeIds, {
+        snapX: hasE || hasW,
+        snapY: hasN || hasS,
+      });
+      pt = { x: snapped.x, y: snapped.y };
+      state.smartGuides = snapped.guides;
+      state.spacingGuides = [];
+    } else {
+      clearSmartGuides();
+    }
     const cx = b.x + b.w / 2;
     const cy = b.y + b.h / 2;
     const anchorX = event.altKey ? cx : hasW ? b.x + b.w : hasE ? b.x : cx;
@@ -2104,14 +2214,21 @@ overlayEl.addEventListener('pointermove', (event) => {
   }
 
   if (state.drag.kind === 'resize') {
-    let pt = getCanvasCoords(event, { applySnap: true });
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+    let pt = getCanvasCoords(event, { applySnap: !bypassSnap });
     const unrotated = !(Number(state.drag.origShape.rotation) || 0);
-    if (unrotated && state.showGuides && !state.snapToGrid && !event.altKey) {
-      const snapped = snapPointToGuides(pt, [state.drag.origShape.id]);
+    const h = state.drag.handle;
+    const isLineHandle = h === 'p1' || h === 'p2';
+    if (unrotated && canSmartSnap(event)) {
+      const snapped = snapPointToGuides(pt, [state.drag.origShape.id], {
+        snapX: isLineHandle || h.includes('e') || h.includes('w'),
+        snapY: isLineHandle || h.includes('n') || h.includes('s'),
+      });
       pt = { x: snapped.x, y: snapped.y };
       state.smartGuides = snapped.guides;
+      state.spacingGuides = [];
     } else {
-      state.smartGuides = [];
+      clearSmartGuides();
     }
     state.drag.moved = true;
     const orig = state.drag.origShape;
@@ -2146,25 +2263,27 @@ overlayEl.addEventListener('pointermove', (event) => {
   if (state.drag.kind === 'move') {
     state.drag.altDuplicate = Boolean(event.altKey);
     syncCanvasCursor();
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
     let dx = rawPt.x - state.drag.start.x;
     let dy = rawPt.y - state.drag.start.y;
-    if (state.snapToGrid) {
+    if (state.snapToGrid && !bypassSnap) {
       const step = Math.max(5, Number(state.gridStep) || 20);
       dx = Math.round(dx / step) * step;
       dy = Math.round(dy / step) * step;
     }
     if (Math.hypot(dx, dy) > 1) state.drag.moved = true;
     let movedShapes = state.drag.origShapes.map((s) => translateShape(s, dx, dy));
-    if (state.showGuides && !state.snapToGrid && !event.altKey) {
+    if (canSmartSnap(event)) {
       const cb = getCombinedBounds(movedShapes);
       const excludeIds = state.drag.origShapes.map((s) => s.id);
       const snap = computeSmartSnap(cb, excludeIds);
       state.smartGuides = snap.guides;
+      state.spacingGuides = snap.spacingGuides || [];
       if (snap.dx !== 0 || snap.dy !== 0) {
         movedShapes = movedShapes.map((s) => translateShape(s, snap.dx, snap.dy));
       }
     } else {
-      state.smartGuides = [];
+      clearSmartGuides();
     }
     state.drag.previewShapes = movedShapes;
     renderOverlay();
@@ -2173,7 +2292,16 @@ overlayEl.addEventListener('pointermove', (event) => {
 
   if (state.drag.kind === 'draw') {
     const isFreehand = state.drag.tool === 'pencil' || state.drag.tool === 'brush';
-    const pt = getCanvasCoords(event, { applySnap: !isFreehand });
+    const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
+    let pt = getCanvasCoords(event, { applySnap: !isFreehand && !bypassSnap });
+    if (!isFreehand && canSmartSnap(event)) {
+      const snapped = snapPointToGuides(pt, []);
+      pt = { x: roundNum(snapped.x, 0), y: roundNum(snapped.y, 0) };
+      state.smartGuides = snapped.guides;
+      state.spacingGuides = [];
+    } else {
+      clearSmartGuides();
+    }
     if (state.drag.tool === 'pencil') {
       const last = state.drag.points[state.drag.points.length - 1];
       if (!last || Math.hypot(pt.x - last[0], pt.y - last[1]) >= 2) {
@@ -2203,7 +2331,7 @@ function finishDrag(event) {
   if (!state.drag || (event && state.drag.pointerId !== event.pointerId)) return;
   const drag = state.drag;
   state.drag = null;
-  state.smartGuides = [];
+  clearSmartGuides();
   state.guides = { x: null, y: null };
   updateOverlayClass();
 
@@ -2377,6 +2505,10 @@ overlayEl.addEventListener('pointerleave', () => {
       state.brushCursor = null;
       needsRender = true;
     }
+    if (state.smartGuides.length > 0 || state.spacingGuides.length > 0) {
+      clearSmartGuides();
+      needsRender = true;
+    }
     if (needsRender) renderOverlay();
   }
 });
@@ -2417,6 +2549,7 @@ function setTool(tool) {
     finishPenDraft({ closed: false });
   }
   state.tool = tool;
+  clearSmartGuides();
   if (tool !== 'brush') state.brushCursor = null;
   for (const btn of toolButtons) {
     btn.classList.toggle('active', btn.dataset.tool === tool);
@@ -2486,16 +2619,35 @@ btnSnap.addEventListener('click', () => {
   btnSnap.setAttribute('aria-pressed', String(state.snapToGrid));
 });
 
+function syncSmartGuidesButton() {
+  if (!btnSmartGuides) return;
+  btnSmartGuides.setAttribute('aria-pressed', String(state.smartGuidesEnabled));
+  btnSmartGuides.title = state.smartGuidesEnabled
+    ? 'Turn off smart guides & object snapping (hold Ctrl/Cmd while dragging to bypass)'
+    : 'Turn on smart guides & object snapping (hold Ctrl/Cmd while dragging to bypass)';
+}
+
+if (btnSmartGuides) {
+  btnSmartGuides.addEventListener('click', () => {
+    state.smartGuidesEnabled = !state.smartGuidesEnabled;
+    if (!state.smartGuidesEnabled) clearSmartGuides();
+    syncSmartGuidesButton();
+    persistState();
+    renderOverlay();
+  });
+}
+
 function syncGuidesButton() {
   btnGuides.setAttribute('aria-pressed', String(state.showGuides));
   btnGuides.title = state.showGuides
-    ? 'Hide guides (Alt+drag a guide to duplicate, Alt while moving to bypass snap)'
-    : 'Show guides (Alt+drag a guide to duplicate, Alt while moving to bypass snap)';
+    ? 'Hide manual guides (Alt+drag a guide to duplicate)'
+    : 'Show manual guides (Alt+drag a guide to duplicate)';
 }
 
 btnGuides.addEventListener('click', () => {
   state.showGuides = !state.showGuides;
-  syncGuidesButton();
+  syncSmartGuidesButton();
+syncGuidesButton();
   persistState();
   renderOverlay();
 });
@@ -2515,7 +2667,8 @@ function addUserGuide(axis) {
     if (candidate > 20 && candidate < limit - 20) pos = candidate;
   }
   state.showGuides = true;
-  syncGuidesButton();
+  syncSmartGuidesButton();
+syncGuidesButton();
   state.userGuides.push({ id: createUniqueGuideId(state.userGuides), axis, pos });
   persistState();
   renderGuidesList();
@@ -4390,6 +4543,7 @@ window.addEventListener('keydown', (event) => {
           updateMeta();
         }
         state.drag = null;
+        clearSmartGuides();
         state.guides = { x: null, y: null };
         syncCanvasCursor();
         renderOverlay();
@@ -4430,6 +4584,7 @@ window.addEventListener('blur', () => {
     detachMarqueeWindowListeners();
     hideStageMarquee();
     state.drag = null;
+    clearSmartGuides();
     renderOverlay();
   }
 });
@@ -4585,6 +4740,7 @@ paletteCtrl = createPaletteController({
 // ── Boot ─────────────────────────────────────────────────────────
 svgPaneEl.hidden = !state.svgOpen;
 btnToggleSvg.setAttribute('aria-pressed', String(state.svgOpen));
+syncSmartGuidesButton();
 syncGuidesButton();
 applyTheme(state.theme);
 syncInspectorVisibility();

@@ -10,6 +10,11 @@ import {
 } from './model.js';
 import { buildContourPathD } from './svg.js';
 import { getTransformPivot, resolveKeyObject } from './tools.js';
+import {
+  computeSmartSnap as computeSmartSnapRaw,
+  getSnapTolerance,
+  snapPointToTargets as snapPointToTargetsRaw,
+} from './snapping.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -388,142 +393,217 @@ export function createOverlayRenderer({
     overlayEl.appendChild(root);
   }
 
-  function renderSmartGuides() {
-    if (!state.showGuides || state.smartGuides.length === 0) return;
-    const scale = getOverlayStrokeScale();
-    const strokeW = roundNum(1.15 / scale, 2);
-    const dash = `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`;
-    const dotR = roundNum(2.5 / scale, 2);
+  function renderSmartBadge(text, cx, cy, color, scale) {
+    const fontSize = roundNum(9.5 / scale, 1);
+    const padX = roundNum(4.5 / scale, 1);
+    const h = roundNum(14.5 / scale, 1);
+    const w = roundNum(Math.max(20 / scale, (text.length * 6.0) / scale + padX * 2), 1);
+    const { width: cw, height: ch } = getDisplaySize();
+    const bx = Math.max(2 / scale, Math.min(cw - w - 2 / scale, cx - w / 2));
+    const by = Math.max(2 / scale, Math.min(ch - h - 2 / scale, cy - h / 2));
+    overlayEl.appendChild(
+      createSvgEl('rect', {
+        x: bx,
+        y: by,
+        width: w,
+        height: h,
+        fill: color,
+        'pointer-events': 'none',
+      })
+    );
+    const label = createSvgEl('text', {
+      x: bx + w / 2,
+      y: by + h * 0.71,
+      fill: '#ffffff',
+      'font-size': fontSize,
+      'font-family': 'Departure Mono, JetBrains Mono, ui-monospace, monospace',
+      'text-anchor': 'middle',
+      'pointer-events': 'none',
+    });
+    label.textContent = text;
+    overlayEl.appendChild(label);
+  }
 
-    for (const g of state.smartGuides) {
-      const color = g.kind === 'guide' ? '#4da6ff' : '#e0475b';
-      const isVert = g.axis === 'x';
-      overlayEl.appendChild(
-        createSvgEl('line', {
+  function renderSmartGuides() {
+    const hasAlign = state.smartGuides && state.smartGuides.length > 0;
+    const hasSpacing = state.spacingGuides && state.spacingGuides.length > 0;
+    if (!hasAlign && !hasSpacing) return;
+    const scale = getOverlayStrokeScale();
+    const strokeW = roundNum(1.1 / scale, 2);
+    const guideDash = `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`;
+    const dotSize = roundNum(4.4 / scale, 2);
+    const tickHalf = roundNum(5 / scale, 2);
+
+    if (hasAlign) {
+      for (const g of state.smartGuides) {
+        const color = g.kind === 'guide' ? '#4da6ff' : '#e0475b';
+        const isVert = g.axis === 'x';
+        const attrs = {
           x1: isVert ? g.pos : g.start,
           y1: isVert ? g.start : g.pos,
           x2: isVert ? g.pos : g.end,
           y2: isVert ? g.end : g.pos,
           stroke: color,
           'stroke-width': strokeW,
-          'stroke-dasharray': dash,
           'pointer-events': 'none',
-        })
-      );
-      if (g.kind === 'shape') {
-        overlayEl.appendChild(
-          createSvgEl('circle', {
-            cx: isVert ? g.pos : g.start,
-            cy: isVert ? g.start : g.pos,
-            r: dotR,
-            fill: color,
-            'pointer-events': 'none',
-          })
-        );
-        overlayEl.appendChild(
-          createSvgEl('circle', {
-            cx: isVert ? g.pos : g.end,
-            cy: isVert ? g.end : g.pos,
-            r: dotR,
-            fill: color,
-            'pointer-events': 'none',
-          })
-        );
+        };
+        if (g.kind === 'guide') attrs['stroke-dasharray'] = guideDash;
+        overlayEl.appendChild(createSvgEl('line', attrs));
+
+        if (g.markers && g.markers.length > 0) {
+          for (const m of g.markers) {
+            const mx = isVert ? g.pos : m;
+            const my = isVert ? m : g.pos;
+            overlayEl.appendChild(
+              createSvgEl('rect', {
+                x: mx - dotSize / 2,
+                y: my - dotSize / 2,
+                width: dotSize,
+                height: dotSize,
+                fill: color,
+                transform: `rotate(45 ${mx} ${my})`,
+                'pointer-events': 'none',
+              })
+            );
+          }
+        }
+
+        if (g.label === 'center') {
+          const { width: cw, height: ch } = getDisplaySize();
+          const lx = isVert ? g.pos : 28 / scale;
+          const ly = isVert ? 12 / scale : g.pos;
+          if (lx >= 0 && lx <= cw && ly >= 0 && ly <= ch) {
+            renderSmartBadge('center', lx, ly, color, scale);
+          }
+        }
+      }
+    }
+
+    if (hasSpacing) {
+      const color = '#e0475b';
+      for (const sg of state.spacingGuides) {
+        const isX = sg.axis === 'x';
+        const label = String(sg.gap);
+        for (const seg of sg.segments || []) {
+          const from = seg.from;
+          const to = seg.to;
+          const c = seg.crossPos;
+          const mid = (from + to) / 2;
+          if (isX) {
+            overlayEl.appendChild(
+              createSvgEl('line', {
+                x1: from,
+                y1: c,
+                x2: to,
+                y2: c,
+                stroke: color,
+                'stroke-width': strokeW,
+                'pointer-events': 'none',
+              })
+            );
+            overlayEl.appendChild(
+              createSvgEl('line', {
+                x1: from,
+                y1: c - tickHalf,
+                x2: from,
+                y2: c + tickHalf,
+                stroke: color,
+                'stroke-width': strokeW,
+                'pointer-events': 'none',
+              })
+            );
+            overlayEl.appendChild(
+              createSvgEl('line', {
+                x1: to,
+                y1: c - tickHalf,
+                x2: to,
+                y2: c + tickHalf,
+                stroke: color,
+                'stroke-width': strokeW,
+                'pointer-events': 'none',
+              })
+            );
+            renderSmartBadge(label, mid, c, color, scale);
+          } else {
+            overlayEl.appendChild(
+              createSvgEl('line', {
+                x1: c,
+                y1: from,
+                x2: c,
+                y2: to,
+                stroke: color,
+                'stroke-width': strokeW,
+                'pointer-events': 'none',
+              })
+            );
+            overlayEl.appendChild(
+              createSvgEl('line', {
+                x1: c - tickHalf,
+                y1: from,
+                x2: c + tickHalf,
+                y2: from,
+                stroke: color,
+                'stroke-width': strokeW,
+                'pointer-events': 'none',
+              })
+            );
+            overlayEl.appendChild(
+              createSvgEl('line', {
+                x1: c - tickHalf,
+                y1: to,
+                x2: c + tickHalf,
+                y2: to,
+                stroke: color,
+                'stroke-width': strokeW,
+                'pointer-events': 'none',
+              })
+            );
+            renderSmartBadge(label, c, mid, color, scale);
+          }
+        }
       }
     }
   }
 
-  function collectSnapTargets(refBounds, excludeIds) {
+  function computeSmartSnap(movingBounds, excludeIds = [], opts = {}) {
     const { width: w, height: h } = getDisplaySize();
-    const exclude = new Set(excludeIds);
-    const xTargets = [
-      { pos: 0, start: 0, end: h, kind: 'canvas' },
-      { pos: w / 2, start: 0, end: h, kind: 'canvas' },
-      { pos: w, start: 0, end: h, kind: 'canvas' },
-    ];
-    const yTargets = [
-      { pos: 0, start: 0, end: w, kind: 'canvas' },
-      { pos: h / 2, start: 0, end: w, kind: 'canvas' },
-      { pos: h, start: 0, end: w, kind: 'canvas' },
-    ];
-
-    for (const ug of state.userGuides) {
-      if (ug.axis === 'x') xTargets.push({ pos: ug.pos, start: 0, end: h, kind: 'guide' });
-      else yTargets.push({ pos: ug.pos, start: 0, end: w, kind: 'guide' });
-    }
-
-    for (const s of getActiveShapes()) {
-      if (exclude.has(s.id)) continue;
-      const b = getShapeBounds(s);
-      for (const pos of [b.x, b.x + b.w / 2, b.x + b.w]) {
-        xTargets.push({
-          pos,
-          start: Math.min(b.y, refBounds.y),
-          end: Math.max(b.y + b.h, refBounds.y + refBounds.h),
-          kind: 'shape',
-        });
-      }
-      for (const pos of [b.y, b.y + b.h / 2, b.y + b.h]) {
-        yTargets.push({
-          pos,
-          start: Math.min(b.x, refBounds.x),
-          end: Math.max(b.x + b.w, refBounds.x + refBounds.w),
-          kind: 'shape',
-        });
-      }
-    }
-    return { xTargets, yTargets, tol: Math.max(6, Math.round(w / 120)) };
+    const scale = getOverlayStrokeScale();
+    const tol = opts.tol ?? getSnapTolerance(scale, 6);
+    return computeSmartSnapRaw({
+      movingBounds,
+      width: w,
+      height: h,
+      shapes: getActiveShapes(),
+      userGuides: state.userGuides,
+      excludeIds,
+      tol,
+      enableUserGuides: state.showGuides && opts.enableUserGuides !== false,
+      enableShapes: opts.enableShapes !== false,
+      enableCanvas: opts.enableCanvas !== false,
+      enableSpacing: opts.enableSpacing !== false,
+    });
   }
 
-  function computeSmartSnap(movingBounds, excludeIds) {
-    const { xTargets, yTargets, tol } = collectSnapTargets(movingBounds, excludeIds);
-    const mX = [movingBounds.x, movingBounds.x + movingBounds.w / 2, movingBounds.x + movingBounds.w];
-    const mY = [movingBounds.y, movingBounds.y + movingBounds.h / 2, movingBounds.y + movingBounds.h];
-
-    let bestX = null;
-    for (const edge of mX) {
-      for (const t of xTargets) {
-        const diff = t.pos - edge;
-        const ad = Math.abs(diff);
-        if (ad <= tol && (!bestX || ad < bestX.dist)) {
-          bestX = { diff, dist: ad, guide: { axis: 'x', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
-        }
-      }
-    }
-
-    let bestY = null;
-    for (const edge of mY) {
-      for (const t of yTargets) {
-        const diff = t.pos - edge;
-        const ad = Math.abs(diff);
-        if (ad <= tol && (!bestY || ad < bestY.dist)) {
-          bestY = { diff, dist: ad, guide: { axis: 'y', pos: t.pos, start: t.start, end: t.end, kind: t.kind } };
-        }
-      }
-    }
-
-    const guides = [];
-    if (bestX) guides.push(bestX.guide);
-    if (bestY) guides.push(bestY.guide);
-    return { dx: bestX ? bestX.diff : 0, dy: bestY ? bestY.diff : 0, guides };
-  }
-
-  function snapPointToGuides(pt, excludeIds) {
-    const { xTargets, yTargets, tol } = collectSnapTargets({ x: pt.x, y: pt.y, w: 0, h: 0 }, excludeIds);
-    let bx = null;
-    for (const t of xTargets) {
-      const ad = Math.abs(t.pos - pt.x);
-      if (ad <= tol && (!bx || ad < bx.dist)) bx = { dist: ad, t };
-    }
-    let by = null;
-    for (const t of yTargets) {
-      const ad = Math.abs(t.pos - pt.y);
-      if (ad <= tol && (!by || ad < by.dist)) by = { dist: ad, t };
-    }
-    const guides = [];
-    if (bx) guides.push({ axis: 'x', ...bx.t });
-    if (by) guides.push({ axis: 'y', ...by.t });
-    return { x: bx ? bx.t.pos : pt.x, y: by ? by.t.pos : pt.y, guides };
+  function snapPointToGuides(pt, excludeIds = [], opts = {}) {
+    const { width: w, height: h } = getDisplaySize();
+    const scale = getOverlayStrokeScale();
+    const tol = opts.tol ?? getSnapTolerance(scale, 6);
+    return snapPointToTargetsRaw({
+      pt,
+      width: w,
+      height: h,
+      shapes: getActiveShapes(),
+      userGuides: state.userGuides,
+      excludeIds,
+      extraPoints: opts.extraPoints || [],
+      tol,
+      snapX: opts.snapX !== false,
+      snapY: opts.snapY !== false,
+      enableUserGuides: state.showGuides && opts.enableUserGuides !== false,
+      enableShapes: opts.enableShapes !== false,
+      enableCanvas: opts.enableCanvas !== false,
+      canvasQuarters: Boolean(opts.canvasQuarters),
+    });
   }
 
   function getHandleSize() {
@@ -992,6 +1072,7 @@ export function createOverlayRenderer({
     if (state.drag?.kind === 'draw' && state.drag.preview) {
       const previewEl = renderShapeToOverlay(state.drag.preview, { opacity: 0.85 });
       if (previewEl) overlayEl.appendChild(previewEl);
+      renderSmartGuides();
 
       if (state.drag.preview.type === 'circle' || state.drag.preview.type === 'ellipse') {
         renderCenterDot(state.drag.preview.x, state.drag.preview.y);
@@ -1033,6 +1114,7 @@ export function createOverlayRenderer({
         const ghost = renderShapeToOverlay(ps, { opacity: 0.88 });
         if (ghost) overlayEl.appendChild(ghost);
       }
+      renderSmartGuides();
       renderGroupSelectionBox(state.drag.previewShapes);
       const gb = getCombinedBounds(state.drag.previewShapes);
       renderRotateBadge(`${roundNum(gb.w, 0)} × ${roundNum(gb.h, 0)}`, gb.x + gb.w / 2, gb.y + gb.h + 14);
@@ -1063,6 +1145,14 @@ export function createOverlayRenderer({
     // Marquee selection box is rendered in #stage-marquee so it spans seamlessly outside the canvas frame.
 
     if (state.penDraft) renderPenDraft();
+    if (
+      state.drag?.kind === 'guide' ||
+      state.penDraft ||
+      state.tool === 'pen' ||
+      (state.drag?.kind === 'draw' && !state.drag.preview)
+    ) {
+      renderSmartGuides();
+    }
 
     const selected = getSelectedShapes();
     if (state.editingTextId) {
