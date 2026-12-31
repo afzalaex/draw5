@@ -2271,6 +2271,50 @@ html.is-generative .inspector-footer {
   overflow: hidden;
 }
 
+.canvas-stage.has-rulers {
+  padding: 36px 18px 18px 36px;
+}
+
+.ruler-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1;
+  user-select: none;
+  z-index: 12;
+}
+
+.ruler {
+  position: absolute;
+  display: block;
+  touch-action: none;
+  user-select: none;
+  z-index: 11;
+}
+
+.ruler-top {
+  top: 0;
+  left: 20px;
+  cursor: ns-resize;
+}
+
+.ruler-left {
+  top: 20px;
+  left: 0;
+  cursor: ew-resize;
+}
+
 .custom-banner {
   display: flex;
   flex-wrap: wrap;
@@ -3479,6 +3523,24 @@ kbd {
 
   .canvas-stage {
     padding: 12px;
+  }
+
+  .canvas-stage.has-rulers {
+    padding: 28px 12px 12px 28px;
+  }
+
+  .ruler-corner {
+    width: 16px;
+    height: 16px;
+    font-size: 7px;
+  }
+
+  .ruler-top {
+    left: 16px;
+  }
+
+  .ruler-left {
+    top: 16px;
   }
 
   .gen-mode-note {

@@ -51,6 +51,7 @@ import {
   snapPenPoint,
 } from './tools.js';
 import { createOverlayRenderer } from './overlay.js';
+import { createRulersController } from './rulers.js';
 import { runPathfinder } from './pathfinder.js';
 import {
   CURATED_FONTS,
@@ -190,6 +191,9 @@ const appShellEl = document.getElementById('app');
 const workspaceEl = document.getElementById('workspace');
 const splitDividerEl = document.getElementById('split-divider');
 const canvasStageEl = document.getElementById('canvas-stage');
+const rulerCornerEl = document.getElementById('ruler-corner');
+const rulerTopEl = document.getElementById('ruler-top');
+const rulerLeftEl = document.getElementById('ruler-left');
 const sketchFrameEl = document.getElementById('sketch-frame');
 const runnerHostEl = document.getElementById('runner-host');
 const overlayEl = document.getElementById('draw-overlay');
@@ -236,11 +240,10 @@ const btnGrid = document.getElementById('btn-grid');
 const btnSnap = document.getElementById('btn-snap');
 const btnSmartGuides = document.getElementById('btn-smart-guides');
 const btnGuides = document.getElementById('btn-guides');
+const btnRulers = document.getElementById('btn-rulers');
 const btnToggleGuidesPanel = document.getElementById('btn-toggle-guides-panel');
 const inspectorGuidesBody = document.getElementById('inspector-guides-body');
 const guidesSnapHintEl = document.getElementById('guides-snap-hint');
-const btnAddVGuide = document.getElementById('btn-add-v-guide');
-const btnAddHGuide = document.getElementById('btn-add-h-guide');
 const btnClearGuides = document.getElementById('btn-clear-guides');
 // guidesListEl owned by src/inspector.js
 
@@ -419,6 +422,7 @@ function loadInitialState() {
           overlayShapes,
           userGuides: sanitizeUserGuides(parsed.userGuides),
           showGuides: parsed.showGuides !== false,
+          showRulers: parsed.showRulers !== false,
           smartGuidesEnabled: parsed.smartGuidesEnabled !== false,
           generativeCode:
             typeof parsed.generativeCode === 'string' && parsed.generativeCode.trim()
@@ -437,6 +441,7 @@ function loadInitialState() {
     overlayShapes: [],
     userGuides: [],
     showGuides: true,
+    showRulers: true,
     smartGuidesEnabled: true,
     generativeCode: DEFAULT_GENERATIVE_CODE,
     code: modelToP5(starter),
@@ -477,6 +482,7 @@ const state = {
   showGrid: false,
   snapToGrid: false,
   showGuides: initial.showGuides,
+  showRulers: initial.showRulers,
   smartGuidesEnabled: initial.smartGuidesEnabled,
   userGuides: initial.userGuides,
   selectedGuideIds: [],
@@ -615,6 +621,7 @@ function persistState() {
         overlayShapes: state.overlayShapes,
         userGuides: state.userGuides,
         showGuides: state.showGuides,
+        showRulers: state.showRulers,
         smartGuidesEnabled: state.smartGuidesEnabled,
         generativeCode: state.generativeCode,
         code: jsEditor.getValue(),
@@ -899,6 +906,16 @@ function updateFrameDimensions() {
   fitSketchFrame();
 }
 
+const rulersCtrl = createRulersController({
+  stageEl: canvasStageEl,
+  frameEl: sketchFrameEl,
+  topCanvas: rulerTopEl,
+  leftCanvas: rulerLeftEl,
+  cornerEl: rulerCornerEl,
+  state,
+  getDisplaySize,
+});
+
 function fitSketchFrame() {
   const { width: w, height: h } = getDisplaySize();
   const rect = canvasStageEl.getBoundingClientRect();
@@ -910,22 +927,25 @@ function fitSketchFrame() {
   const scale = Math.min(availW / w, availH / h);
   const nextW = Math.floor(w * scale);
   const nextH = Math.floor(h * scale);
-  if (nextW === lastFrameW && nextH === lastFrameH) return;
-  lastFrameW = nextW;
-  lastFrameH = nextH;
-  sketchFrameEl.style.width = `${nextW}px`;
-  sketchFrameEl.style.height = `${nextH}px`;
-  if (state.mode === 'model' && typeof runner !== 'undefined') {
-    if (repaintRaf) cancelAnimationFrame(repaintRaf);
-    repaintRaf = requestAnimationFrame(() => {
-      repaintRaf = 0;
-      runner.repaint();
-    });
+  const sizeChanged = nextW !== lastFrameW || nextH !== lastFrameH;
+  if (sizeChanged) {
+    lastFrameW = nextW;
+    lastFrameH = nextH;
+    sketchFrameEl.style.width = `${nextW}px`;
+    sketchFrameEl.style.height = `${nextH}px`;
+    if (state.mode === 'model' && typeof runner !== 'undefined') {
+      if (repaintRaf) cancelAnimationFrame(repaintRaf);
+      repaintRaf = requestAnimationFrame(() => {
+        repaintRaf = 0;
+        runner.repaint();
+      });
+    }
+    if (state.editingTextId) {
+      const editingShape = getActiveShapes().find((s) => s.id === state.editingTextId);
+      if (editingShape) positionCanvasTextEditor(editingShape);
+    }
   }
-  if (state.editingTextId) {
-    const editingShape = getActiveShapes().find((s) => s.id === state.editingTextId);
-    if (editingShape) positionCanvasTextEditor(editingShape);
-  }
+  rulersCtrl.render();
 }
 
 function clearConsole() {
@@ -1541,7 +1561,7 @@ function onGuideWindowMove(event) {
   const altChanged = isDup !== state.drag.altDuplicate;
   state.drag.altDuplicate = isDup;
   const bypassSnap = Boolean(event.ctrlKey || event.metaKey);
-  const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !bypassSnap });
+  const pt = getCanvasCoords(event, { applySnap: state.snapToGrid && !bypassSnap, clamp: false });
   let pos = guide.axis === 'x' ? pt.x : pt.y;
   const hadSmart = state.smartGuides.length > 0;
   if (canSmartSnap(event)) {
@@ -1568,15 +1588,13 @@ function onGuideWindowMove(event) {
   if (pos !== state.drag.origPos) state.drag.moved = true;
   state.drag.previewPos = pos;
   const limit = guide.axis === 'x' ? w : h;
-  const inputEl = document.querySelector(`#guides-list input[data-guide-input="${guide.id}"]`);
   if (isDup) {
     guide.pos = state.drag.origPos;
-    if (inputEl) inputEl.value = String(state.drag.origPos);
   } else {
     guide.pos = pos;
-    if (inputEl) inputEl.value = String(pos);
   }
   if (state.drag.moved) updateGuideCoordsText(guide.axis, pos, isDup, limit);
+  rulersCtrl.setCursor(event.clientX, event.clientY);
   syncCanvasCursor();
   if (isDup || altChanged || smartChanged) {
     renderOverlay();
@@ -1684,11 +1702,54 @@ function beginMarquee(event) {
   renderOverlay();
 }
 
+function beginRulerGuideDrag(event, axis) {
+  if (event.button !== 0 || state.mode === 'custom') return;
+  event.preventDefault();
+  if (!state.showGuides) {
+    state.showGuides = true;
+    syncGuidesButton();
+  }
+  const pt = getCanvasCoords(event, { applySnap: false, clamp: false });
+  const initPos = roundNum(axis === 'x' ? pt.x : pt.y, 0);
+  const newGuide = { id: createUniqueGuideId(state.userGuides), axis, pos: initPos };
+  state.userGuides.push(newGuide);
+  state.drag = {
+    kind: 'guide',
+    isNew: true,
+    pointerId: event.pointerId,
+    guideId: newGuide.id,
+    axis,
+    origPos: initPos,
+    previewPos: initPos,
+    altDuplicate: false,
+    moved: true,
+  };
+  state.hoveredGuideId = newGuide.id;
+  rulersCtrl.setCursor(event.clientX, event.clientY);
+  syncCanvasCursor();
+  window.addEventListener('pointermove', onGuideWindowMove);
+  window.addEventListener('pointerup', onGuideWindowUp);
+  window.addEventListener('pointercancel', onGuideWindowUp);
+  renderOverlay();
+}
+
+if (rulerTopEl) rulerTopEl.addEventListener('pointerdown', (e) => beginRulerGuideDrag(e, 'y'));
+if (rulerLeftEl) rulerLeftEl.addEventListener('pointerdown', (e) => beginRulerGuideDrag(e, 'x'));
+
+canvasStageEl.addEventListener('pointermove', (event) => {
+  if (state.showRulers && state.mode !== 'custom') {
+    rulersCtrl.setCursor(event.clientX, event.clientY);
+  }
+});
+canvasStageEl.addEventListener('pointerleave', () => {
+  rulersCtrl.setCursor(null, null);
+});
+
 canvasStageEl.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || state.mode === 'custom') return;
   const target = event.target;
   if (sketchFrameEl.contains(target)) return;
-  if (target?.closest?.('button, input, select, textarea, a, [role="button"], .pen-draft-bar, .custom-banner')) {
+  if (target?.closest?.('.ruler, .ruler-corner, button, input, select, textarea, a, [role="button"], .pen-draft-bar, .custom-banner')) {
     return;
   }
   if (state.editingTextId) {
@@ -2049,6 +2110,7 @@ overlayEl.addEventListener('dblclick', (event) => {
     overlayEl.style.cursor = '';
     persistState();
     renderGuidesList();
+    rulersCtrl.render();
     renderOverlay();
     return;
   }
@@ -2429,17 +2491,23 @@ function finishDrag(event) {
   if (drag.kind === 'guide') {
     detachGuideWindowListeners();
     const cancelled = event?.type === 'pointercancel';
-    const isDup = cancelled ? false : event ? Boolean(event.altKey) : Boolean(drag.altDuplicate);
+    const isDup = cancelled || drag.isNew ? false : event ? Boolean(event.altKey) : Boolean(drag.altDuplicate);
     const guide = state.userGuides.find((g) => g.id === drag.guideId);
     if (cancelled) {
-      if (guide && Number.isFinite(drag.origPos)) guide.pos = drag.origPos;
+      if (drag.isNew && guide) {
+        state.userGuides = state.userGuides.filter((g) => g.id !== guide.id);
+      } else if (guide && Number.isFinite(drag.origPos)) {
+        guide.pos = drag.origPos;
+      }
       syncCanvasCursor();
       renderGuidesList();
+      rulersCtrl.render();
       renderOverlay();
       return;
     }
     if (!drag.moved) {
       syncCanvasCursor();
+      rulersCtrl.render();
       renderOverlay();
       return;
     }
@@ -2468,6 +2536,7 @@ function finishDrag(event) {
     syncCanvasCursor();
     persistState();
     renderGuidesList();
+    rulersCtrl.render();
     renderOverlay();
     return;
   }
@@ -2708,8 +2777,8 @@ btnGrid.addEventListener('click', () => {
 function syncSnapHint() {
   if (!guidesSnapHintEl) return;
   guidesSnapHintEl.textContent = state.snapToGrid
-    ? 'Grid snap overrides Smart guides'
-    : 'Ctrl/Cmd + Drag bypasses snap';
+    ? 'Grid snap overrides Smart guides.'
+    : 'Drag from rulers to add guides. Hold Ctrl/Cmd while dragging to turn off snap.';
 }
 
 if (btnToggleGuidesPanel && inspectorGuidesBody) {
@@ -2751,37 +2820,32 @@ function syncGuidesButton() {
     : 'Show manual guides (Alt+drag a guide to duplicate)';
 }
 
+function syncRulersButton() {
+  if (!btnRulers) return;
+  btnRulers.setAttribute('aria-pressed', String(state.showRulers));
+  btnRulers.title = state.showRulers
+    ? 'Hide top and left pixel rulers'
+    : 'Show top and left pixel rulers';
+}
+
+if (btnRulers) {
+  btnRulers.addEventListener('click', () => {
+    state.showRulers = !state.showRulers;
+    syncRulersButton();
+    persistState();
+    rulersCtrl.render();
+    fitSketchFrame();
+  });
+}
+
 btnGuides.addEventListener('click', () => {
   state.showGuides = !state.showGuides;
   syncGuidesButton();
   persistState();
+  rulersCtrl.render();
   renderOverlay();
 });
 
-function addUserGuide(axis) {
-  const { width: w, height: h } = getDisplaySize();
-  const limit = axis === 'x' ? w : h;
-  let pos = roundNum(limit / 2, 0);
-  const existing = state.userGuides.filter((g) => g.axis === axis).map((g) => g.pos);
-  // Avoid stacking new guides directly on top of an existing guide at the same position
-  const step = Math.max(20, Math.round(limit * 0.08));
-  let tries = 0;
-  while (existing.some((p) => Math.abs(p - pos) < 12) && tries < 12) {
-    tries++;
-    const delta = Math.ceil(tries / 2) * step * (tries % 2 === 1 ? -1 : 1);
-    const candidate = roundNum(limit / 2 + delta, 0);
-    if (candidate > 20 && candidate < limit - 20) pos = candidate;
-  }
-  state.showGuides = true;
-  syncGuidesButton();
-  state.userGuides.push({ id: createUniqueGuideId(state.userGuides), axis, pos });
-  persistState();
-  renderGuidesList();
-  renderOverlay();
-}
-
-btnAddVGuide.addEventListener('click', () => addUserGuide('x'));
-btnAddHGuide.addEventListener('click', () => addUserGuide('y'));
 btnClearGuides.addEventListener('click', () => {
   state.userGuides = [];
   state.selectedGuideIds = [];
@@ -2790,6 +2854,7 @@ btnClearGuides.addEventListener('click', () => {
   persistState();
   renderGuidesList();
   syncStyleControlsFromSelection();
+  rulersCtrl.render();
   renderOverlay();
 });
 
@@ -2901,6 +2966,7 @@ function applyTheme(nextTheme) {
   try {
     localStorage.setItem(THEME_KEY, state.theme);
   } catch (_) {}
+  requestAnimationFrame(() => rulersCtrl?.render());
 }
 
 btnTheme.addEventListener('click', () => {
@@ -4635,11 +4701,16 @@ window.addEventListener('keydown', (event) => {
       } else if (state.drag) {
         if (state.drag.kind === 'guide') {
           detachGuideWindowListeners();
-          const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
-          if (guide && Number.isFinite(state.drag.origPos)) {
-            guide.pos = state.drag.origPos;
+          if (state.drag.isNew) {
+            state.userGuides = state.userGuides.filter((g) => g.id !== state.drag.guideId);
+          } else {
+            const guide = state.userGuides.find((g) => g.id === state.drag.guideId);
+            if (guide && Number.isFinite(state.drag.origPos)) {
+              guide.pos = state.drag.origPos;
+            }
           }
           renderGuidesList();
+          rulersCtrl.render();
         } else if (state.drag.kind === 'marquee') {
           detachMarqueeWindowListeners();
           hideStageMarquee();
@@ -4847,7 +4918,9 @@ svgPaneEl.hidden = !state.svgOpen;
 btnToggleSvg.setAttribute('aria-pressed', String(state.svgOpen));
 syncSmartGuidesButton();
 syncGuidesButton();
+syncRulersButton();
 syncSnapHint();
+rulersCtrl.render();
 applyTheme(state.theme);
 syncInspectorVisibility();
 updateHistoryButtons();
