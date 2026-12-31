@@ -1,7 +1,286 @@
-import { getShapeBounds, roundNum } from './model.js';
+import { getRotatedRectCorners, getShapeBounds, rotatePoint, roundNum } from './model.js';
 
 export function getSnapTolerance(displayScale = 1, screenPx = 6) {
   return Math.max(4, Math.min(20, Math.round(screenPx / Math.max(0.2, displayScale))));
+}
+
+function distToSeg(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return { dist: Math.hypot(px - x1, py - y1), cx: x1, cy: y1 };
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const cx = x1 + t * dx;
+  const cy = y1 + t * dy;
+  return { dist: Math.hypot(px - cx, py - cy), cx, cy };
+}
+
+export function getShapeSmartPoints(shape) {
+  if (!shape || shape.hidden) return [];
+  const pts = [];
+  switch (shape.type) {
+    case 'rect': {
+      const corners = getRotatedRectCorners(shape);
+      for (const [x, y] of corners) pts.push({ x, y, role: 'anchor' });
+      const b = getShapeBounds(shape);
+      pts.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, role: 'center' });
+      break;
+    }
+    case 'circle': {
+      const r = shape.d / 2;
+      pts.push({ x: shape.x, y: shape.y, role: 'center' });
+      pts.push(
+        { x: shape.x - r, y: shape.y, role: 'anchor' },
+        { x: shape.x + r, y: shape.y, role: 'anchor' },
+        { x: shape.x, y: shape.y - r, role: 'anchor' },
+        { x: shape.x, y: shape.y + r, role: 'anchor' }
+      );
+      break;
+    }
+    case 'ellipse': {
+      const rot = Number(shape.rotation) || 0;
+      const rx = shape.w / 2;
+      const ry = shape.h / 2;
+      pts.push({ x: shape.x, y: shape.y, role: 'center' });
+      const locals = [
+        [shape.x - rx, shape.y],
+        [shape.x + rx, shape.y],
+        [shape.x, shape.y - ry],
+        [shape.x, shape.y + ry],
+      ];
+      for (const [lx, ly] of locals) {
+        const [wx, wy] = rot ? rotatePoint(lx, ly, shape.x, shape.y, rot) : [lx, ly];
+        pts.push({ x: wx, y: wy, role: 'anchor' });
+      }
+      break;
+    }
+    case 'line': {
+      pts.push(
+        { x: shape.x1, y: shape.y1, role: 'anchor' },
+        { x: shape.x2, y: shape.y2, role: 'anchor' },
+        { x: (shape.x1 + shape.x2) / 2, y: (shape.y1 + shape.y2) / 2, role: 'center' }
+      );
+      break;
+    }
+    case 'path': {
+      for (const [vx, vy] of shape.points || []) {
+        pts.push({ x: vx, y: vy, role: 'anchor' });
+      }
+      if (shape.contours) {
+        for (const c of shape.contours) {
+          for (const [vx, vy] of c) pts.push({ x: vx, y: vy, role: 'anchor' });
+        }
+      }
+      const b = getShapeBounds(shape);
+      if (b.w > 4 || b.h > 4) pts.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, role: 'center' });
+      break;
+    }
+    case 'text': {
+      const b = getShapeBounds(shape);
+      pts.push(
+        { x: b.x, y: b.y, role: 'anchor' },
+        { x: b.x + b.w, y: b.y, role: 'anchor' },
+        { x: b.x + b.w, y: b.y + b.h, role: 'anchor' },
+        { x: b.x, y: b.y + b.h, role: 'anchor' },
+        { x: b.x + b.w / 2, y: b.y + b.h / 2, role: 'center' }
+      );
+      break;
+    }
+  }
+  return pts;
+}
+
+function getShapeSegments(shape) {
+  if (!shape || shape.hidden) return [];
+  const segs = [];
+  if (shape.type === 'rect') {
+    const c = getRotatedRectCorners(shape);
+    for (let i = 0; i < c.length; i++) segs.push([c[i], c[(i + 1) % c.length]]);
+  } else if (shape.type === 'line') {
+    segs.push([
+      [shape.x1, shape.y1],
+      [shape.x2, shape.y2],
+    ]);
+  } else if (shape.type === 'path') {
+    const pts = shape.points || [];
+    const n = shape.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < n; i++) segs.push([pts[i], pts[(i + 1) % pts.length]]);
+    if (shape.contours) {
+      for (const c of shape.contours) {
+        for (let i = 0; i < c.length; i++) segs.push([c[i], c[(i + 1) % c.length]]);
+      }
+    }
+  }
+  return segs;
+}
+
+function findClosestPathHit(shape, px, py, tol) {
+  if (!shape || shape.hidden) return null;
+  if (shape.type === 'circle') {
+    const r = shape.d / 2;
+    const d = Math.hypot(px - shape.x, py - shape.y);
+    const diff = Math.abs(d - r);
+    if (diff <= tol && d > 0.01) {
+      return { x: shape.x + ((px - shape.x) / d) * r, y: shape.y + ((py - shape.y) / d) * r, dist: diff };
+    }
+    return null;
+  }
+  if (shape.type === 'ellipse') {
+    const rot = Number(shape.rotation) || 0;
+    const [lx, ly] = rot ? rotatePoint(px, py, shape.x, shape.y, -rot) : [px, py];
+    const rx = Math.max(1, shape.w / 2);
+    const ry = Math.max(1, shape.h / 2);
+    const ang = Math.atan2((ly - shape.y) / ry, (lx - shape.x) / rx);
+    const ex = shape.x + Math.cos(ang) * rx;
+    const ey = shape.y + Math.sin(ang) * ry;
+    const diff = Math.hypot(lx - ex, ly - ey);
+    if (diff <= tol) {
+      const [wx, wy] = rot ? rotatePoint(ex, ey, shape.x, shape.y, rot) : [ex, ey];
+      return { x: wx, y: wy, dist: diff };
+    }
+    return null;
+  }
+  let best = null;
+  for (const [a, b] of getShapeSegments(shape)) {
+    const res = distToSeg(px, py, a[0], a[1], b[0], b[1]);
+    if (res.dist <= tol && (!best || res.dist < best.dist)) {
+      best = { x: res.cx, y: res.cy, dist: res.dist };
+    }
+  }
+  return best;
+}
+
+export function findHoverSmartTarget({
+  pt,
+  width,
+  height,
+  shapes = [],
+  userGuides = [],
+  excludeIds = [],
+  extraPoints = [],
+  tol = 8,
+  enableUserGuides = true,
+  enableShapes = true,
+  enableCanvas = true,
+  includeAlignmentLines = false,
+}) {
+  const exclude = new Set(excludeIds);
+  let bestPt = null;
+
+  if (enableCanvas) {
+    const cPts = [
+      { x: width / 2, y: height / 2, role: 'center', label: 'center', kind: 'canvas' },
+      { x: 0, y: 0, role: 'anchor', label: 'origin', kind: 'canvas' },
+      { x: width, y: 0, role: 'anchor', label: 'corner', kind: 'canvas' },
+      { x: width, y: height, role: 'anchor', label: 'corner', kind: 'canvas' },
+      { x: 0, y: height, role: 'anchor', label: 'corner', kind: 'canvas' },
+    ];
+    for (const cp of cPts) {
+      const d = Math.hypot(pt.x - cp.x, pt.y - cp.y);
+      if (d <= tol && (!bestPt || d < bestPt.dist)) {
+        bestPt = { x: roundNum(cp.x, 1), y: roundNum(cp.y, 1), role: cp.role, label: cp.label, kind: cp.kind, dist: d };
+      }
+    }
+  }
+
+  for (const ep of extraPoints) {
+    const px = Array.isArray(ep) ? ep[0] : ep.x;
+    const py = Array.isArray(ep) ? ep[1] : ep.y;
+    const d = Math.hypot(pt.x - px, pt.y - py);
+    if (d <= tol && (!bestPt || d < bestPt.dist)) {
+      bestPt = { x: roundNum(px, 1), y: roundNum(py, 1), role: 'anchor', label: 'anchor', kind: 'point', dist: d };
+    }
+  }
+
+  if (enableShapes) {
+    for (let i = shapes.length - 1; i >= 0; i--) {
+      const s = shapes[i];
+      if (!s || s.hidden || exclude.has(s.id)) continue;
+      for (const sp of getShapeSmartPoints(s)) {
+        const d = Math.hypot(pt.x - sp.x, pt.y - sp.y);
+        if (d <= tol && (!bestPt || d < bestPt.dist - 0.5)) {
+          bestPt = {
+            x: roundNum(sp.x, 1),
+            y: roundNum(sp.y, 1),
+            role: sp.role,
+            label: sp.role,
+            kind: 'shape',
+            dist: d,
+          };
+        }
+      }
+    }
+  }
+
+  if (bestPt) {
+    return {
+      x: bestPt.x,
+      y: bestPt.y,
+      hover: { x: bestPt.x, y: bestPt.y, role: bestPt.role, label: bestPt.label, kind: bestPt.kind },
+      guides: includeAlignmentLines
+        ? [
+            { axis: 'x', pos: bestPt.x, start: Math.max(0, bestPt.y - 24), end: Math.min(height, bestPt.y + 24), kind: bestPt.kind === 'canvas' ? 'canvas' : 'shape', label: null, markers: [] },
+            { axis: 'y', pos: bestPt.y, start: Math.max(0, bestPt.x - 24), end: Math.min(width, bestPt.x + 24), kind: bestPt.kind === 'canvas' ? 'canvas' : 'shape', label: null, markers: [] },
+          ]
+        : [],
+    };
+  }
+
+  if (includeAlignmentLines) {
+    const snapped = snapPointToTargets({
+      pt,
+      width,
+      height,
+      shapes,
+      userGuides,
+      excludeIds,
+      extraPoints,
+      tol,
+      enableUserGuides,
+      enableShapes,
+      enableCanvas,
+    });
+    if (snapped.snappedX && snapped.snappedY) {
+      return {
+        x: snapped.x,
+        y: snapped.y,
+        hover: snapped.hover || { x: snapped.x, y: snapped.y, role: 'intersect', label: 'intersect', kind: 'shape' },
+        guides: snapped.guides,
+      };
+    }
+    if (snapped.snappedX || snapped.snappedY) {
+      const g = snapped.guides[0];
+      const lbl = g.kind === 'guide' ? 'guide' : g.label === 'center' ? 'center' : 'align';
+      return {
+        x: snapped.x,
+        y: snapped.y,
+        hover: { x: snapped.x, y: snapped.y, role: 'align', label: lbl, kind: g.kind },
+        guides: snapped.guides,
+      };
+    }
+  }
+
+  if (enableShapes) {
+    let bestPath = null;
+    for (let i = shapes.length - 1; i >= 0; i--) {
+      const s = shapes[i];
+      if (!s || s.hidden || exclude.has(s.id)) continue;
+      const hit = findClosestPathHit(s, pt.x, pt.y, Math.max(5, tol * 0.85));
+      if (hit && (!bestPath || hit.dist < bestPath.dist)) {
+        bestPath = { x: roundNum(hit.x, 1), y: roundNum(hit.y, 1), dist: hit.dist };
+      }
+    }
+    if (bestPath) {
+      return {
+        x: bestPath.x,
+        y: bestPath.y,
+        hover: { x: bestPath.x, y: bestPath.y, role: 'path', label: 'path', kind: 'shape' },
+        guides: [],
+      };
+    }
+  }
+
+  return { x: pt.x, y: pt.y, hover: null, guides: [] };
 }
 
 export function collectSnapTargets({
@@ -368,7 +647,20 @@ export function computeSmartSnap({
     guides.push(buildAlignedGuide('y', bestY.pos, yTargets, finalBounds.x, finalBounds.x + finalBounds.w));
   }
 
-  return { dx, dy, guides, spacingGuides };
+  let hover = null;
+  if (bestX && bestY) {
+    const gx = guides.find((g) => g.axis === 'x');
+    const gy = guides.find((g) => g.axis === 'y');
+    const label =
+      gx?.kind === 'guide' || gy?.kind === 'guide'
+        ? 'guide'
+        : gx?.label === 'center' && gy?.label === 'center'
+        ? 'center'
+        : 'intersect';
+    hover = { x: roundNum(bestX.pos, 1), y: roundNum(bestY.pos, 1), role: 'intersect', label, kind: label === 'guide' ? 'guide' : 'shape' };
+  }
+
+  return { dx, dy, guides, spacingGuides, hover };
 }
 
 export function snapPointToTargets({
@@ -387,6 +679,72 @@ export function snapPointToTargets({
   enableCanvas = true,
   canvasQuarters = false,
 }) {
+  // First check exact geometry points (anchors & centers) when snapping on both axes
+  if (snapX && snapY) {
+    const exclude = new Set(excludeIds);
+    let exact = null;
+    if (enableCanvas) {
+      const cPts = [
+        { x: width / 2, y: height / 2, role: 'center', label: 'center', kind: 'canvas' },
+        { x: 0, y: 0, role: 'anchor', label: 'anchor', kind: 'canvas' },
+        { x: width, y: 0, role: 'anchor', label: 'anchor', kind: 'canvas' },
+        { x: width, y: height, role: 'anchor', label: 'anchor', kind: 'canvas' },
+        { x: 0, y: height, role: 'anchor', label: 'anchor', kind: 'canvas' },
+      ];
+      for (const cp of cPts) {
+        const d = Math.hypot(pt.x - cp.x, pt.y - cp.y);
+        if (d <= tol && (!exact || d < exact.dist)) exact = { ...cp, dist: d };
+      }
+    }
+    for (const ep of extraPoints) {
+      const px = Array.isArray(ep) ? ep[0] : ep.x;
+      const py = Array.isArray(ep) ? ep[1] : ep.y;
+      const d = Math.hypot(pt.x - px, pt.y - py);
+      if (d <= tol && (!exact || d < exact.dist)) {
+        exact = { x: px, y: py, role: 'anchor', label: 'anchor', kind: 'point', dist: d };
+      }
+    }
+    if (enableShapes) {
+      for (const s of shapes) {
+        if (!s || s.hidden || exclude.has(s.id)) continue;
+        for (const sp of getShapeSmartPoints(s)) {
+          const d = Math.hypot(pt.x - sp.x, pt.y - sp.y);
+          if (d <= tol && (!exact || d < exact.dist - 0.5)) {
+            exact = { x: sp.x, y: sp.y, role: sp.role, label: sp.role, kind: 'shape', dist: d };
+          }
+        }
+      }
+    }
+    if (exact) {
+      const { xTargets, yTargets } = collectSnapTargets({
+        width,
+        height,
+        shapes,
+        userGuides,
+        excludeIds,
+        extraPoints,
+        enableUserGuides,
+        enableShapes,
+        enableCanvas,
+        canvasQuarters,
+      });
+      const rx = roundNum(exact.x, 1);
+      const ry = roundNum(exact.y, 1);
+      const guides = [
+        buildAlignedGuide('x', rx, xTargets, ry, ry),
+        buildAlignedGuide('y', ry, yTargets, rx, rx),
+      ];
+      return {
+        x: rx,
+        y: ry,
+        guides,
+        snappedX: true,
+        snappedY: true,
+        hover: { x: rx, y: ry, role: exact.role, label: exact.label, kind: exact.kind },
+      };
+    }
+  }
+
   const { xTargets, yTargets } = collectSnapTargets({
     width,
     height,
@@ -436,5 +794,29 @@ export function snapPointToTargets({
   if (bx) guides.push(buildAlignedGuide('x', bx.pos, xTargets, ry, ry));
   if (by) guides.push(buildAlignedGuide('y', by.pos, yTargets, rx, rx));
 
-  return { x: rx, y: ry, guides, snappedX: Boolean(bx), snappedY: Boolean(by) };
+  let hover = null;
+  if (bx && by) {
+    const gx = guides.find((g) => g.axis === 'x');
+    const gy = guides.find((g) => g.axis === 'y');
+    const isGuide = gx?.kind === 'guide' || gy?.kind === 'guide';
+    const isCenter = gx?.label === 'center' && gy?.label === 'center';
+    hover = {
+      x: roundNum(rx, 1),
+      y: roundNum(ry, 1),
+      role: 'intersect',
+      label: isGuide ? 'guide' : isCenter ? 'center' : 'intersect',
+      kind: isGuide ? 'guide' : 'shape',
+    };
+  } else if (bx || by) {
+    const g = guides[0];
+    hover = {
+      x: roundNum(rx, 1),
+      y: roundNum(ry, 1),
+      role: g.label === 'center' ? 'center' : g.kind === 'guide' ? 'guide' : 'align',
+      label: g.label === 'center' ? 'center' : g.kind === 'guide' ? 'guide' : 'align',
+      kind: g.kind,
+    };
+  }
+
+  return { x: rx, y: ry, guides, snappedX: Boolean(bx), snappedY: Boolean(by), hover };
 }

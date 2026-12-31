@@ -926,9 +926,17 @@ input[type='range']::-moz-range-thumb {
   z-index: 1;
 }
 
+.mini-toggle-group .mini-select + .mini-toggle {
+  margin-left: -1px;
+}
+
 .mini-toggle-group .mini-toggle[aria-pressed='true'] + .mini-select {
   z-index: 1;
   border-color: var(--color-invert-bg);
+}
+
+.mini-toggle-group .mini-select:has(+ .mini-toggle[aria-pressed='true']) {
+  border-right-color: var(--color-invert-bg);
 }
 
 .mini-toggle-icon {
@@ -3244,6 +3252,60 @@ kbd {
 
   .tool-btn {
     width: 30px;
+    padding: 0;
+  }
+}
+
+@media (max-width: 1440px) {
+  .style-bar {
+    gap: 4px 6px;
+    padding: 4px 10px;
+  }
+
+  .style-group {
+    gap: 4px 6px;
+  }
+
+  .style-group-tight {
+    gap: 2px;
+  }
+
+  .style-group-tight .icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+
+  .swatch-control,
+  .weight-control {
+    gap: 4px;
+  }
+
+  .style-bar-hex {
+    width: 58px;
+    padding: 0 4px;
+    font-size: 10.5px;
+  }
+
+  .weight-control input[type='range'] {
+    width: 42px;
+  }
+
+  .style-bar .mini-toggle {
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
+
+  .style-bar .mini-select {
+    padding: 0 3px 0 4px;
+    font-size: 10.5px;
+  }
+
+  #btn-guides span {
+    display: none;
+  }
+
+  #btn-guides {
+    width: 26px;
     padding: 0;
   }
 }

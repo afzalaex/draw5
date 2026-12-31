@@ -12,6 +12,7 @@ import { buildContourPathD } from './svg.js';
 import { getTransformPivot, resolveKeyObject } from './tools.js';
 import {
   computeSmartSnap as computeSmartSnapRaw,
+  findHoverSmartTarget as findHoverSmartTargetRaw,
   getSnapTolerance,
   snapPointToTargets as snapPointToTargetsRaw,
 } from './snapping.js';
@@ -424,10 +425,47 @@ export function createOverlayRenderer({
     overlayEl.appendChild(label);
   }
 
+  function renderSmartHintLabel(text, anchorX, anchorY, color, scale) {
+    const fontSize = roundNum(9.5 / scale, 1);
+    const padX = roundNum(3.5 / scale, 1);
+    const h = roundNum(13.5 / scale, 1);
+    const w = roundNum(Math.max(24 / scale, (text.length * 5.9) / scale + padX * 2), 1);
+    const { width: cw, height: ch } = getDisplaySize();
+    const ox = 8 / scale;
+    const oy = 8 / scale;
+    const bx = anchorX + ox + w <= cw - 2 / scale ? anchorX + ox : Math.max(2 / scale, anchorX - ox - w);
+    const by = anchorY + oy + h <= ch - 2 / scale ? anchorY + oy : Math.max(2 / scale, anchorY - oy - h);
+    overlayEl.appendChild(
+      createSvgEl('rect', {
+        x: bx,
+        y: by,
+        width: w,
+        height: h,
+        fill: 'rgba(10, 10, 12, 0.86)',
+        stroke: color,
+        'stroke-width': roundNum(0.8 / scale, 2),
+        'pointer-events': 'none',
+      })
+    );
+    const label = createSvgEl('text', {
+      x: bx + w / 2,
+      y: by + h * 0.72,
+      fill: color,
+      'font-size': fontSize,
+      'font-family': 'Departure Mono, JetBrains Mono, ui-monospace, monospace',
+      'text-anchor': 'middle',
+      'pointer-events': 'none',
+    });
+    label.textContent = text;
+    overlayEl.appendChild(label);
+  }
+
   function renderSmartGuides() {
     const hasAlign = state.smartGuides && state.smartGuides.length > 0;
     const hasSpacing = state.spacingGuides && state.spacingGuides.length > 0;
-    if (!hasAlign && !hasSpacing) return;
+    const hover = state.smartHover;
+    const readout = state.smartReadout;
+    if (!hasAlign && !hasSpacing && !hover && !readout) return;
     const scale = getOverlayStrokeScale();
     const strokeW = roundNum(1.1 / scale, 2);
     const guideDash = `${roundNum(4 / scale, 1)} ${roundNum(3 / scale, 1)}`;
@@ -563,6 +601,112 @@ export function createOverlayRenderer({
         }
       }
     }
+
+    if (hover && hover.label) {
+      const hColor = hover.kind === 'guide' ? '#4da6ff' : '#e0475b';
+      const hx = hover.x;
+      const hy = hover.y;
+      if (hover.role === 'anchor') {
+        const sq = roundNum(6.5 / scale, 2);
+        overlayEl.appendChild(
+          createSvgEl('rect', {
+            x: hx - sq / 2,
+            y: hy - sq / 2,
+            width: sq,
+            height: sq,
+            fill: '#0a0a0c',
+            stroke: hColor,
+            'stroke-width': roundNum(1.4 / scale, 2),
+            'pointer-events': 'none',
+          })
+        );
+      } else if (hover.role === 'center') {
+        const arm = roundNum(5 / scale, 2);
+        overlayEl.appendChild(
+          createSvgEl('line', { x1: hx - arm, y1: hy, x2: hx + arm, y2: hy, stroke: hColor, 'stroke-width': strokeW, 'pointer-events': 'none' })
+        );
+        overlayEl.appendChild(
+          createSvgEl('line', { x1: hx, y1: hy - arm, x2: hx, y2: hy + arm, stroke: hColor, 'stroke-width': strokeW, 'pointer-events': 'none' })
+        );
+        overlayEl.appendChild(
+          createSvgEl('circle', { cx: hx, cy: hy, r: roundNum(2.4 / scale, 2), fill: hColor, 'pointer-events': 'none' })
+        );
+      } else if (hover.role === 'intersect') {
+        const arm = roundNum(4.2 / scale, 2);
+        overlayEl.appendChild(
+          createSvgEl('line', { x1: hx - arm, y1: hy - arm, x2: hx + arm, y2: hy + arm, stroke: hColor, 'stroke-width': roundNum(1.3 / scale, 2), 'pointer-events': 'none' })
+        );
+        overlayEl.appendChild(
+          createSvgEl('line', { x1: hx - arm, y1: hy + arm, x2: hx + arm, y2: hy - arm, stroke: hColor, 'stroke-width': roundNum(1.3 / scale, 2), 'pointer-events': 'none' })
+        );
+      } else if (hover.role === 'path') {
+        overlayEl.appendChild(
+          createSvgEl('circle', {
+            cx: hx,
+            cy: hy,
+            r: roundNum(2.6 / scale, 2),
+            fill: hColor,
+            'pointer-events': 'none',
+          })
+        );
+      }
+      renderSmartHintLabel(hover.label, hx, hy, hColor, scale);
+    }
+
+    if (readout && readout.text) {
+      const fontSize = roundNum(9.5 / scale, 1);
+      const padX = roundNum(5 / scale, 1);
+      const h = roundNum(16 / scale, 1);
+      const w = roundNum(Math.max(44 / scale, (readout.text.length * 5.9) / scale + padX * 2), 1);
+      const { width: cw, height: ch } = getDisplaySize();
+      const ox = 14 / scale;
+      const oy = -24 / scale;
+      const bx = Math.max(2 / scale, Math.min(cw - w - 2 / scale, readout.x + ox));
+      const by = Math.max(2 / scale, Math.min(ch - h - 2 / scale, readout.y + oy));
+      overlayEl.appendChild(
+        createSvgEl('rect', {
+          x: bx,
+          y: by,
+          width: w,
+          height: h,
+          fill: 'rgba(18, 18, 22, 0.9)',
+          stroke: 'rgba(255, 255, 255, 0.25)',
+          'stroke-width': roundNum(0.8 / scale, 2),
+          'pointer-events': 'none',
+        })
+      );
+      const txt = createSvgEl('text', {
+        x: bx + w / 2,
+        y: by + h * 0.69,
+        fill: '#f4f4f5',
+        'font-size': fontSize,
+        'font-family': 'Departure Mono, JetBrains Mono, ui-monospace, monospace',
+        'text-anchor': 'middle',
+        'pointer-events': 'none',
+      });
+      txt.textContent = readout.text;
+      overlayEl.appendChild(txt);
+    }
+  }
+
+  function findHoverSmartTarget(pt, excludeIds = [], opts = {}) {
+    const { width: w, height: h } = getDisplaySize();
+    const scale = getOverlayStrokeScale();
+    const tol = opts.tol ?? getSnapTolerance(scale, 7);
+    return findHoverSmartTargetRaw({
+      pt,
+      width: w,
+      height: h,
+      shapes: getActiveShapes(),
+      userGuides: state.userGuides,
+      excludeIds,
+      extraPoints: opts.extraPoints || [],
+      tol,
+      enableUserGuides: state.showGuides && opts.enableUserGuides !== false,
+      enableShapes: opts.enableShapes !== false,
+      enableCanvas: opts.enableCanvas !== false,
+      includeAlignmentLines: Boolean(opts.includeAlignmentLines),
+    });
   }
 
   function computeSmartSnap(movingBounds, excludeIds = [], opts = {}) {
@@ -1145,12 +1289,7 @@ export function createOverlayRenderer({
     // Marquee selection box is rendered in #stage-marquee so it spans seamlessly outside the canvas frame.
 
     if (state.penDraft) renderPenDraft();
-    if (
-      state.drag?.kind === 'guide' ||
-      state.penDraft ||
-      state.tool === 'pen' ||
-      (state.drag?.kind === 'draw' && !state.drag.preview)
-    ) {
+    if (!state.drag || state.drag.kind === 'guide' || (state.drag.kind === 'draw' && !state.drag.preview)) {
       renderSmartGuides();
     }
 
@@ -1203,6 +1342,7 @@ export function createOverlayRenderer({
     updateGuideVisualInPlace,
     computeSmartSnap,
     snapPointToGuides,
+    findHoverSmartTarget,
     getOverlayViewportMapping,
     getOverlayStrokeScale,
   };
