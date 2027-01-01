@@ -14,6 +14,7 @@ import {
   expandIdsWithGroups,
   formatCssColor,
   formatCssGradient,
+  getAdaptiveGridPresets,
   getColorAlphaPercent,
   getCombinedBounds,
   getGradientStops,
@@ -269,6 +270,9 @@ const bgHexEl = document.getElementById('bg-hex');
 const gridStepEl = document.getElementById('grid-step');
 const gridStepWrapEl = document.getElementById('grid-step-wrap');
 const gridWarningEl = document.getElementById('grid-warning');
+const guidesGridComboEl = document.getElementById('guides-grid-combo');
+const btnGridPresetsEl = document.getElementById('btn-grid-presets');
+const gridStepMenuEl = document.getElementById('grid-step-menu');
 
 const btnDeselect = document.getElementById('btn-deselect');
 const shapeClosedEl = document.getElementById('shape-closed');
@@ -3297,12 +3301,81 @@ function syncGridWarning(rawOverride = null) {
   }
 }
 
+function closeGridStepMenu() {
+  if (!gridStepMenuEl || gridStepMenuEl.hidden) return;
+  gridStepMenuEl.hidden = true;
+  if (btnGridPresetsEl) btnGridPresetsEl.setAttribute('aria-expanded', 'false');
+}
+
+function renderGridStepMenu() {
+  if (!gridStepMenuEl) return;
+  const presets = getAdaptiveGridPresets(state.model.width, state.model.height, 8);
+  gridStepMenuEl.innerHTML = '';
+  for (const preset of presets) {
+    const opt = document.createElement('button');
+    opt.type = 'button';
+    opt.className = 'grid-step-option';
+    opt.setAttribute('role', 'option');
+    const isActive = Number(state.gridStep) === preset.step;
+    opt.classList.toggle('active', isActive);
+    opt.setAttribute('aria-selected', String(isActive));
+
+    const valSpan = document.createElement('span');
+    valSpan.textContent = `${preset.step} px`;
+    const cellsSpan = document.createElement('span');
+    cellsSpan.className = 'grid-preset-cells';
+    cellsSpan.textContent = `${preset.cols}×${preset.rows}`;
+
+    opt.append(valSpan, cellsSpan);
+    opt.addEventListener('click', () => {
+      state.gridStep = preset.step;
+      gridStepEl.value = String(preset.step);
+      persistState();
+      syncGridWarning();
+      closeGridStepMenu();
+      renderOverlay();
+    });
+    gridStepMenuEl.appendChild(opt);
+  }
+}
+
+if (btnGridPresetsEl && gridStepMenuEl) {
+  btnGridPresetsEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const open = !gridStepMenuEl.hidden;
+    if (open) {
+      closeGridStepMenu();
+    } else {
+      renderGridStepMenu();
+      gridStepMenuEl.hidden = false;
+      btnGridPresetsEl.setAttribute('aria-expanded', 'true');
+    }
+  });
+}
+
+document.addEventListener('pointerdown', (event) => {
+  if (gridStepMenuEl && !gridStepMenuEl.hidden && guidesGridComboEl && !guidesGridComboEl.contains(event.target)) {
+    closeGridStepMenu();
+  }
+});
+
+gridStepEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && gridStepMenuEl && !gridStepMenuEl.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeGridStepMenu();
+  } else if (event.key === 'Enter') {
+    closeGridStepMenu();
+  }
+});
+
 gridStepEl.addEventListener('input', () => {
   const raw = Number(gridStepEl.value);
   if (!Number.isFinite(raw) || raw <= 0) return;
   const rounded = Math.min(4000, Math.round(raw));
   state.gridStep = rounded;
   syncGridWarning(rounded);
+  if (gridStepMenuEl && !gridStepMenuEl.hidden) renderGridStepMenu();
   renderOverlay();
 });
 
@@ -3317,6 +3390,7 @@ gridStepEl.addEventListener('change', () => {
   gridStepEl.value = String(state.gridStep);
   persistState();
   syncGridWarning();
+  if (gridStepMenuEl && !gridStepMenuEl.hidden) renderGridStepMenu();
   renderOverlay();
 });
 
@@ -3326,6 +3400,7 @@ function resizeCanvas(w, h) {
   pushHistory();
   state.model.width = width;
   state.model.height = height;
+  if (gridStepMenuEl && !gridStepMenuEl.hidden) renderGridStepMenu();
   applyModelChange({ run: true });
 }
 
@@ -5200,7 +5275,9 @@ window.addEventListener('keydown', (event) => {
       }
       break;
     case 'escape':
-      if (state.penDraft) {
+      if (gridStepMenuEl && !gridStepMenuEl.hidden) {
+        closeGridStepMenu();
+      } else if (state.penDraft) {
         state.penDraft = null;
         updateMeta();
         renderOverlay();

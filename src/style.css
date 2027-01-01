@@ -1598,6 +1598,11 @@ html.is-generative .inspector-footer {
   transform: rotate(-90deg);
 }
 
+.guides-grid-combo {
+  position: relative;
+  width: 100%;
+}
+
 .guides-grid-row {
   display: flex;
   width: 100%;
@@ -1617,10 +1622,10 @@ html.is-generative .inspector-footer {
   position: relative;
   display: inline-flex;
   align-items: center;
-  flex: 0 0 68px;
+  flex: 0 0 76px;
   height: 24px;
   margin-left: -1px;
-  padding: 0 5px 0 4px;
+  padding: 0 0 0 4px;
   border: 1px solid var(--color-border-strong);
   background: var(--color-bg);
   transition: border-color 110ms ease, background-color 110ms ease;
@@ -1673,18 +1678,95 @@ html.is-generative .inspector-footer {
 }
 
 .guides-grid-row #grid-step::-webkit-outer-spin-button,
-.guides-grid-row #grid-step::-webkit-inner-spin-button {
+.guides-grid-row #grid-step::-webkit-inner-spin-button,
+.guides-grid-row #grid-step::-webkit-calendar-picker-indicator {
   -webkit-appearance: none;
+  display: none;
   margin: 0;
 }
 
 .guides-grid-row .grid-step-unit {
   flex: 0 0 auto;
-  margin-left: 2px;
+  margin-left: 1px;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: 10px;
   pointer-events: none;
+}
+
+.guides-grid-row .grid-step-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  height: 100%;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .guides-grid-row .grid-step-arrow:hover {
+    background: var(--color-hover);
+    color: var(--color-text);
+  }
+}
+
+.grid-step-menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.grid-step-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 25px;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.grid-step-option:last-child {
+  border-bottom: 0;
+}
+
+@media (hover: hover) {
+  .grid-step-option:hover {
+    background: var(--color-hover);
+  }
+}
+
+.grid-step-option.active {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.grid-step-option .grid-preset-cells {
+  color: var(--color-text-subtle);
+  font-size: 10px;
 }
 
 .grid-warning {

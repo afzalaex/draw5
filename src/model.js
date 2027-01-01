@@ -147,6 +147,75 @@ export function resolveGridSpacing(rawStep, width, height) {
   };
 }
 
+export function getAdaptiveGridPresets(width, height, maxCount = 8) {
+  const w = Math.max(1, Math.round(Number(width) || 800));
+  const h = Math.max(1, Math.round(Number(height) || 600));
+  const minDim = Math.min(w, h);
+  const maxDim = Math.max(w, h);
+  const g = gcdInt(w, h);
+  const divisors = [];
+  const limit = Math.floor(Math.sqrt(g));
+  const pushIfValid = (d) => {
+    if (d < 5) return;
+    if (maxDim / d > 120 || minDim / d < 3) return;
+    divisors.push(d);
+  };
+  for (let i = 1; i <= limit; i++) {
+    if (g % i === 0) {
+      pushIfValid(i);
+      if (i !== g / i) pushIfValid(g / i);
+    }
+  }
+  divisors.sort((a, b) => a - b);
+
+  let chosen = [];
+  if (divisors.length >= 4 && divisors.length <= maxCount) {
+    chosen = divisors;
+  } else if (divisors.length > maxCount) {
+    const targets = [60, 30, 24, 20, 15, 12, 10, 6, 4];
+    const picked = new Set();
+    for (const cells of targets) {
+      const ideal = minDim / cells;
+      let best = null;
+      let bestScore = Infinity;
+      for (const d of divisors) {
+        const dist = Math.abs(Math.log(d / ideal));
+        // Slight preference for round multiples of 10 or 5
+        const bonus = d % 10 === 0 ? -0.14 : d % 5 === 0 ? -0.07 : 0;
+        const score = dist + bonus;
+        if (score < bestScore) {
+          bestScore = score;
+          best = d;
+        }
+      }
+      if (best !== null) picked.add(best);
+    }
+    chosen = Array.from(picked).sort((a, b) => a - b);
+    if (chosen.length > maxCount) {
+      const step = (chosen.length - 1) / (maxCount - 1);
+      const trimmed = [];
+      for (let i = 0; i < maxCount; i++) {
+        trimmed.push(chosen[Math.round(i * step)]);
+      }
+      chosen = Array.from(new Set(trimmed)).sort((a, b) => a - b);
+    }
+  } else {
+    const set = new Set(divisors);
+    for (const cells of [40, 24, 20, 16, 12, 10, 8, 6]) {
+      const val = Math.max(5, Math.round(minDim / cells));
+      if (val < minDim) set.add(val);
+    }
+    chosen = Array.from(set).sort((a, b) => a - b).slice(0, maxCount);
+  }
+
+  return chosen.map((step) => ({
+    step,
+    cols: w % step === 0 ? w / step : roundNum(w / step, 1),
+    rows: h % step === 0 ? h / step : roundNum(h / step, 1),
+    exact: w % step === 0 && h % step === 0,
+  }));
+}
+
 export function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(Number(value) || 0)));
 }
