@@ -7,6 +7,7 @@ import {
   hasBezierHandles,
   hexToRgb,
   pathHasCurves,
+  resolveGridSpacing,
   rotatePoint,
   roundNum,
   splitCubicBezier,
@@ -174,9 +175,12 @@ export function createOverlayRenderer({
     if (!state.showGrid) return;
     const w = Number(state.model.width) || 800;
     const h = Number(state.model.height) || 600;
-    const step = Math.max(5, Number(state.gridStep) || 20);
+    const grid = resolveGridSpacing(state.gridStep, w, h);
     const g = createSvgEl('g', { 'pointer-events': 'none' });
-    for (let x = step; x < w; x += step) {
+    const xStride = grid.cols > 200 ? Math.ceil(grid.cols / 200) : 1;
+    const yStride = grid.rows > 200 ? Math.ceil(grid.rows / 200) : 1;
+    for (let i = xStride; i < grid.cols; i += xStride) {
+      const x = roundNum(i * grid.stepX, 2);
       g.appendChild(
         createSvgEl('line', {
           x1: x,
@@ -184,11 +188,12 @@ export function createOverlayRenderer({
           x2: x,
           y2: h,
           stroke: 'var(--color-grid)',
-          'stroke-width': x === w / 2 ? 1.2 : 0.75,
+          'stroke-width': Math.abs(x - w / 2) < 0.01 ? 1.2 : 0.75,
         })
       );
     }
-    for (let y = step; y < h; y += step) {
+    for (let j = yStride; j < grid.rows; j += yStride) {
+      const y = roundNum(j * grid.stepY, 2);
       g.appendChild(
         createSvgEl('line', {
           x1: 0,
@@ -196,7 +201,7 @@ export function createOverlayRenderer({
           x2: w,
           y2: y,
           stroke: 'var(--color-grid)',
-          'stroke-width': y === h / 2 ? 1.2 : 0.75,
+          'stroke-width': Math.abs(y - h / 2) < 0.01 ? 1.2 : 0.75,
         })
       );
     }

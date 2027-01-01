@@ -34,6 +34,119 @@ export function roundNum(value, decimals = 1) {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+function gcdInt(a, b) {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x || 1;
+}
+
+function findClosestDivisor(total, target, minDiv = 5) {
+  const n = Math.max(1, Math.round(total));
+  let best = null;
+  let bestDiff = Infinity;
+  const limit = Math.floor(Math.sqrt(n));
+  const check = (d) => {
+    if (d < minDiv) return;
+    const diff = Math.abs(d - target);
+    if (diff < bestDiff || (diff === bestDiff && (best === null || d < best))) {
+      bestDiff = diff;
+      best = d;
+    }
+  };
+  for (let i = 1; i <= limit; i++) {
+    if (n % i === 0) {
+      check(i);
+      check(n / i);
+    }
+  }
+  return best;
+}
+
+export function resolveGridSpacing(rawStep, width, height) {
+  const w = Math.max(1, Math.round(Number(width) || 800));
+  const h = Math.max(1, Math.round(Number(height) || 600));
+  const parsed = Number(rawStep);
+  const raw = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 20;
+  const minStep = 5;
+  const target = Math.max(minStep, raw);
+  const fmt = (n) => (Number.isInteger(n) ? String(n) : String(roundNum(n, 2)));
+
+  if (raw < minStep) {
+    const belowRes = resolveGridSpacing(minStep, w, h);
+    return {
+      ...belowRes,
+      requested: raw,
+      adjusted: true,
+      warning: `${raw} px is below min ${minStep} px. Using ${belowRes.isSquare ? `${fmt(belowRes.stepX)} px` : `${fmt(belowRes.stepX)}×${fmt(belowRes.stepY)} px`} (${belowRes.cols}×${belowRes.rows}).`,
+    };
+  }
+
+  if (target <= w && target <= h && w % target === 0 && h % target === 0) {
+    return {
+      requested: raw,
+      stepX: target,
+      stepY: target,
+      cols: w / target,
+      rows: h / target,
+      adjusted: false,
+      isSquare: true,
+      warning: '',
+    };
+  }
+
+  const maxDim = Math.max(w, h);
+  const clampedTarget = Math.min(target, maxDim);
+  const commonTol = Math.max(8, clampedTarget * 0.4);
+  const g = gcdInt(w, h);
+  const commonDiv = findClosestDivisor(g, clampedTarget, minStep);
+  if (commonDiv !== null && Math.abs(commonDiv - clampedTarget) <= commonTol) {
+    const cols = w / commonDiv;
+    const rows = h / commonDiv;
+    return {
+      requested: raw,
+      stepX: commonDiv,
+      stepY: commonDiv,
+      cols,
+      rows,
+      adjusted: true,
+      isSquare: true,
+      warning: `${raw} px doesn't divide ${w}×${h} evenly. Using ${fmt(commonDiv)} px (${cols}×${rows}).`,
+    };
+  }
+
+  const pickAxis = (total) => {
+    if (total % clampedTarget === 0 && clampedTarget <= total) {
+      return { step: clampedTarget, count: total / clampedTarget };
+    }
+    const div = findClosestDivisor(total, Math.min(clampedTarget, total), minStep);
+    if (div !== null && Math.abs(div - Math.min(clampedTarget, total)) <= Math.max(8, Math.min(clampedTarget, total) * 0.4)) {
+      return { step: div, count: total / div };
+    }
+    const count = Math.max(1, Math.round(total / Math.min(clampedTarget, total)));
+    return { step: roundNum(total / count, 2), count };
+  };
+
+  const ax = pickAxis(w);
+  const ay = pickAxis(h);
+  const isSquare = Math.abs(ax.step - ay.step) < 0.01;
+  const usedLabel = isSquare ? `${fmt(ax.step)} px` : `${fmt(ax.step)}×${fmt(ay.step)} px`;
+  return {
+    requested: raw,
+    stepX: ax.step,
+    stepY: ay.step,
+    cols: ax.count,
+    rows: ay.count,
+    adjusted: true,
+    isSquare,
+    warning: `${raw} px doesn't divide ${w}×${h} evenly. Using ${usedLabel} (${ax.count}×${ay.count}).`,
+  };
+}
+
 export function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(Number(value) || 0)));
 }

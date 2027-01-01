@@ -1613,11 +1613,87 @@ html.is-generative .inspector-footer {
   flex: 0 0 auto;
 }
 
+.guides-grid-row .grid-step-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 68px;
+  height: 24px;
+  margin-left: -1px;
+  padding: 0 5px 0 4px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg);
+  transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.guides-grid-row .grid-step-wrap + .mini-toggle {
+  margin-left: -1px;
+}
+
+@media (hover: hover) {
+  .guides-grid-row .grid-step-wrap:hover {
+    z-index: 2;
+    border-color: var(--color-text);
+  }
+}
+
+.guides-grid-row .grid-step-wrap:focus-within {
+  z-index: 2;
+  border-color: var(--color-text);
+}
+
+.guides-grid-row .grid-step-wrap.is-adjusted {
+  border-color: var(--color-custom-border);
+  background: var(--color-custom-bg);
+}
+
+.guides-grid-row .mini-toggle[aria-pressed='true'] + .grid-step-wrap {
+  z-index: 1;
+  border-left-color: var(--color-invert-bg);
+}
+
+.guides-grid-row .grid-step-wrap:has(+ .mini-toggle[aria-pressed='true']) {
+  border-right-color: var(--color-invert-bg);
+}
+
 .guides-grid-row #grid-step {
-  flex: 0 0 72px;
-  padding: 0 3px 0 5px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-mono);
   font-size: 10.5px;
-  white-space: nowrap;
+  text-align: right;
+  outline: none;
+  appearance: textfield;
+}
+
+.guides-grid-row #grid-step::-webkit-outer-spin-button,
+.guides-grid-row #grid-step::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.guides-grid-row .grid-step-unit {
+  flex: 0 0 auto;
+  margin-left: 2px;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.grid-warning {
+  padding: 5px 7px;
+  border: 1px solid var(--color-custom-border);
+  background: var(--color-custom-bg);
+  color: var(--color-custom-text);
+  font-size: 10.5px;
+  line-height: 1.35;
 }
 
 .guides-grid-row #btn-snap {

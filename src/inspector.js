@@ -7,6 +7,7 @@ import {
   getShapeBounds,
   getShapeLabel,
   hexToRgb,
+  resolveGridSpacing,
   rgbToHex,
   roundNum,
   scaleShape,
@@ -118,6 +119,8 @@ export function createInspectorController({
   const bgColorEl = document.getElementById('bg-color');
   const bgHexEl = document.getElementById('bg-hex');
   const gridStepEl = document.getElementById('grid-step');
+  const gridStepWrapEl = document.getElementById('grid-step-wrap');
+  const gridWarningEl = document.getElementById('grid-warning');
   const btnClear = document.getElementById('btn-clear');
   const btnClearGuides = document.getElementById('btn-clear-guides');
   const inspectorShapeTitle = document.getElementById('inspector-shape-title');
@@ -534,7 +537,17 @@ export function createInspectorController({
     const bgHex = rgbToHex(state.model.background || [0, 0, 0]);
     bgColorEl.value = bgHex;
     if (document.activeElement !== bgHexEl) bgHexEl.value = bgHex;
-    gridStepEl.value = String(state.gridStep);
+    if (document.activeElement !== gridStepEl) {
+      gridStepEl.value = String(state.gridStep);
+    }
+    const gridInfo = resolveGridSpacing(state.gridStep, w, h);
+    if (gridStepWrapEl) {
+      gridStepWrapEl.classList.toggle('is-adjusted', gridInfo.adjusted);
+    }
+    if (gridWarningEl) {
+      gridWarningEl.hidden = !gridInfo.adjusted;
+      gridWarningEl.textContent = gridInfo.adjusted ? gridInfo.warning : '';
+    }
     renderGuidesList();
 
     const selected = getSelectedShapes();

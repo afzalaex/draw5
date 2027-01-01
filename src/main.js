@@ -30,6 +30,7 @@ import {
   nextShapeId,
   normalizeAngle,
   resizeShapeByHandle,
+  resolveGridSpacing,
   rgbToHex,
   rotatePoint,
   rotateShape,
@@ -266,6 +267,8 @@ const canvasHInput = document.getElementById('canvas-h');
 const bgColorEl = document.getElementById('bg-color');
 const bgHexEl = document.getElementById('bg-hex');
 const gridStepEl = document.getElementById('grid-step');
+const gridStepWrapEl = document.getElementById('grid-step-wrap');
+const gridWarningEl = document.getElementById('grid-warning');
 
 const btnDeselect = document.getElementById('btn-deselect');
 const shapeClosedEl = document.getElementById('shape-closed');
@@ -435,6 +438,9 @@ function loadInitialState() {
           showGuides: parsed.showGuides !== false,
           showRulers: parsed.showRulers !== false,
           smartGuidesEnabled: parsed.smartGuidesEnabled !== false,
+          gridStep: Number.isFinite(Number(parsed.gridStep)) && Number(parsed.gridStep) > 0
+            ? Math.round(Number(parsed.gridStep))
+            : 20,
           generativeCode:
             typeof parsed.generativeCode === 'string' && parsed.generativeCode.trim()
               ? parsed.generativeCode
@@ -454,6 +460,7 @@ function loadInitialState() {
     showGuides: true,
     showRulers: true,
     smartGuidesEnabled: true,
+    gridStep: 20,
     generativeCode: DEFAULT_GENERATIVE_CODE,
     code: modelToP5(starter),
     mode: 'model',
@@ -507,7 +514,7 @@ const state = {
   smartReadout: null,
   clipboard: [],
   pasteCount: 0,
-  gridStep: 20,
+  gridStep: initial.gridStep,
   hasError: false,
   consoleEntries: [],
   style: {
@@ -635,6 +642,7 @@ function persistState() {
         showGuides: state.showGuides,
         showRulers: state.showRulers,
         smartGuidesEnabled: state.smartGuidesEnabled,
+        gridStep: state.gridStep,
         generativeCode: state.generativeCode,
         code: jsEditor.getValue(),
         mode: state.mode,
@@ -1450,9 +1458,13 @@ function getCanvasCoords(event, { applySnap = false, clamp = true } = {}) {
     y = Math.max(0, Math.min(h, y));
   }
   if (applySnap && state.snapToGrid) {
-    const step = Math.max(5, Number(state.gridStep) || 20);
-    x = Math.round(x / step) * step;
-    y = Math.round(y / step) * step;
+    const grid = resolveGridSpacing(state.gridStep, w, h);
+    x = Math.round(x / grid.stepX) * grid.stepX;
+    y = Math.round(y / grid.stepY) * grid.stepY;
+    return {
+      x: Number.isInteger(grid.stepX) ? roundNum(x, 0) : roundNum(x, 1),
+      y: Number.isInteger(grid.stepY) ? roundNum(y, 0) : roundNum(y, 1),
+    };
   }
   return { x: roundNum(x, 0), y: roundNum(y, 0) };
 }
@@ -2809,9 +2821,9 @@ overlayEl.addEventListener('pointermove', (event) => {
     let dx = rawPt.x - state.drag.start.x;
     let dy = rawPt.y - state.drag.start.y;
     if (state.snapToGrid && !bypassSnap) {
-      const step = Math.max(5, Number(state.gridStep) || 20);
-      dx = Math.round(dx / step) * step;
-      dy = Math.round(dy / step) * step;
+      const grid = resolveGridSpacing(state.gridStep, state.model.width, state.model.height);
+      dx = Math.round(dx / grid.stepX) * grid.stepX;
+      dy = Math.round(dy / grid.stepY) * grid.stepY;
     }
     const moveDeadZone = 3 / Math.max(0.2, overlayCtrl?.getOverlayStrokeScale?.() || 1);
     if (Math.hypot(dx, dy) > moveDeadZone) state.drag.moved = true;
@@ -3273,8 +3285,38 @@ btnClearGuides.addEventListener('click', () => {
   renderOverlay();
 });
 
+function syncGridWarning(rawOverride = null) {
+  const stepVal = rawOverride !== null ? rawOverride : state.gridStep;
+  const grid = resolveGridSpacing(stepVal, state.model.width, state.model.height);
+  if (gridStepWrapEl) {
+    gridStepWrapEl.classList.toggle('is-adjusted', grid.adjusted);
+  }
+  if (gridWarningEl) {
+    gridWarningEl.hidden = !grid.adjusted;
+    gridWarningEl.textContent = grid.adjusted ? grid.warning : '';
+  }
+}
+
+gridStepEl.addEventListener('input', () => {
+  const raw = Number(gridStepEl.value);
+  if (!Number.isFinite(raw) || raw <= 0) return;
+  const rounded = Math.min(4000, Math.round(raw));
+  state.gridStep = rounded;
+  syncGridWarning(rounded);
+  renderOverlay();
+});
+
 gridStepEl.addEventListener('change', () => {
-  state.gridStep = Number(gridStepEl.value) || 20;
+  const raw = Number(gridStepEl.value);
+  if (!Number.isFinite(raw) || raw <= 0) {
+    gridStepEl.value = String(state.gridStep);
+    syncGridWarning();
+    return;
+  }
+  state.gridStep = Math.min(4000, Math.round(raw));
+  gridStepEl.value = String(state.gridStep);
+  persistState();
+  syncGridWarning();
   renderOverlay();
 });
 
