@@ -3210,6 +3210,7 @@ btnToggleSvg.addEventListener('click', () => {
 btnGrid.addEventListener('click', () => {
   state.showGrid = !state.showGrid;
   btnGrid.setAttribute('aria-pressed', String(state.showGrid));
+  btnGrid.title = state.showGrid ? 'Hide grid overlay' : 'Show grid overlay';
   renderOverlay();
 });
 

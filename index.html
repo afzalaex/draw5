@@ -804,22 +804,34 @@
                   </div>
                   <div id="inspector-guides-body" class="guides-panel-body">
                     <div class="guides-grid-combo" id="guides-grid-combo">
-                      <div class="mini-toggle-group guides-grid-row" role="group" aria-label="Grid and grid snap">
-                        <button type="button" id="btn-grid" class="mini-toggle" aria-pressed="false" title="Show grid overlay">
-                          Grid
+                      <div class="guides-grid-row" role="group" aria-label="Grid and grid snap">
+                        <button type="button" id="btn-grid" class="mini-toggle mini-toggle-icon" aria-pressed="false" title="Show grid overlay">
+                          <svg class="icon-eye-open" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                            <circle cx="12" cy="12" r="3" />
+                          </svg>
+                          <svg class="icon-eye-closed" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+                            <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                            <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+                            <path d="m2 2 20 20" />
+                          </svg>
+                          <span>Grid</span>
                         </button>
-                        <div class="grid-step-wrap" id="grid-step-wrap" title="Custom grid size in pixels">
-                          <input type="number" id="grid-step" min="5" max="4000" step="1" value="20" aria-label="Grid step size in pixels" />
-                          <span class="grid-step-unit" aria-hidden="true">px</span>
-                          <button type="button" id="btn-grid-presets" class="grid-step-arrow" aria-haspopup="listbox" aria-expanded="false" aria-controls="grid-step-menu" title="Adaptive grid presets for current canvas size">
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                              <path d="m6 9 6 6 6-6" />
-                            </svg>
+                        <div class="mini-toggle-group guides-size-snap">
+                          <div class="grid-step-wrap" id="grid-step-wrap" title="Custom grid size in pixels">
+                            <input type="number" id="grid-step" min="5" max="4000" step="1" value="20" aria-label="Grid step size in pixels" />
+                            <span class="grid-step-unit" aria-hidden="true">px</span>
+                            <button type="button" id="btn-grid-presets" class="grid-step-arrow" aria-haspopup="listbox" aria-expanded="false" aria-controls="grid-step-menu" title="Adaptive grid presets for current canvas size">
+                              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="m6 9 6 6 6-6" />
+                              </svg>
+                            </button>
+                          </div>
+                          <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap shapes and moves to the grid step (takes priority over Smart guides)">
+                            Snap grid
                           </button>
                         </div>
-                        <button type="button" id="btn-snap" class="mini-toggle" aria-pressed="false" title="Snap shapes and moves to the grid step (takes priority over Smart guides)">
-                          Snap grid
-                        </button>
                       </div>
                       <div id="grid-step-menu" class="grid-step-menu" role="listbox" aria-label="Adaptive grid sizes" hidden></div>
                     </div>

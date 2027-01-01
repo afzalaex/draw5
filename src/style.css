@@ -960,6 +960,8 @@ input[type='range']::-moz-range-thumb {
   gap: 5px;
 }
 
+#btn-grid[aria-pressed='true'] .icon-eye-closed,
+#btn-grid[aria-pressed='false'] .icon-eye-open,
 #btn-guides[aria-pressed='true'] .icon-eye-closed,
 #btn-guides[aria-pressed='false'] .icon-eye-open {
   display: none;
@@ -1622,26 +1624,36 @@ html.is-generative .inspector-footer {
 
 .guides-grid-row {
   display: flex;
+  align-items: center;
+  gap: 4px;
   width: 100%;
 }
 
 .guides-grid-row .mini-toggle {
-  padding: 0 6px;
+  padding: 0 5px;
   font-size: 10.5px;
   white-space: nowrap;
 }
 
 .guides-grid-row #btn-grid {
   flex: 0 0 auto;
+  gap: 4px;
+}
+
+.guides-size-snap {
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .guides-grid-row .grid-step-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
-  flex: 0 0 76px;
+  flex: 0 0 68px;
   height: 24px;
-  margin-left: -1px;
+  margin-left: 0;
   padding: 0 0 0 4px;
   border: 1px solid var(--color-border-strong);
   background: var(--color-bg);
