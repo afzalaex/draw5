@@ -112,7 +112,15 @@ export function createRulersController({
       tCtx.lineTo(px, th - tickH);
       tCtx.stroke();
       if (isMajor) {
-        tCtx.fillText(String(roundNum(u, 0)), px + 3, 2);
+        const label = String(roundNum(u, 0));
+        const labelW = tCtx.measureText(label).width;
+        if (px + 3 + labelW <= tw - 2 && px + 3 >= 2) {
+          tCtx.textAlign = 'left';
+          tCtx.fillText(label, px + 3, 2);
+        } else if (px - 3 - labelW >= 2 && px - 3 <= tw - 2) {
+          tCtx.textAlign = 'right';
+          tCtx.fillText(label, px - 3, 2);
+        }
       }
     }
 
@@ -184,11 +192,16 @@ export function createRulersController({
       lCtx.lineTo(lw - tickW, py);
       lCtx.stroke();
       if (isMajor) {
+        const label = String(roundNum(u, 0));
+        const labelW = lCtx.measureText(label).width;
+        const flipUp = py + 3 + labelW > lh - 2;
         lCtx.save();
-        lCtx.translate(2, py + 3);
+        lCtx.translate(2, flipUp ? py - 3 : py + 3);
         lCtx.rotate(-Math.PI / 2);
-        lCtx.textAlign = 'right';
-        lCtx.fillText(String(roundNum(u, 0)), 0, 0);
+        lCtx.textAlign = flipUp ? 'left' : 'right';
+        if (!flipUp || py - 3 - labelW >= 2) {
+          lCtx.fillText(label, 0, 0);
+        }
         lCtx.restore();
       }
     }
