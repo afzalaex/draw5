@@ -3309,8 +3309,14 @@ function closeGridStepMenu() {
 
 function renderGridStepMenu() {
   if (!gridStepMenuEl) return;
-  const presets = getAdaptiveGridPresets(state.model.width, state.model.height, 8);
+  const w = Math.round(Number(state.model.width) || 800);
+  const h = Math.round(Number(state.model.height) || 600);
+  const presets = getAdaptiveGridPresets(w, h, 8);
   gridStepMenuEl.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'grid-step-menu-head';
+  head.textContent = `Adaptive · ${w}×${h}`;
+  gridStepMenuEl.appendChild(head);
   for (const preset of presets) {
     const opt = document.createElement('button');
     opt.type = 'button';

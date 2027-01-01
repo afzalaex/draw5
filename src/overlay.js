@@ -6,6 +6,7 @@ import {
   getTextLocalBox,
   hasBezierHandles,
   hexToRgb,
+  normalizeColor,
   pathHasCurves,
   resolveGridSpacing,
   rotatePoint,
@@ -176,35 +177,68 @@ export function createOverlayRenderer({
     const w = Number(state.model.width) || 800;
     const h = Number(state.model.height) || 600;
     const grid = resolveGridSpacing(state.gridStep, w, h);
-    const g = createSvgEl('g', { 'pointer-events': 'none' });
+    const scale = getOverlayStrokeScale();
+    const bgNorm = normalizeColor(state.model.background || [0, 0, 0]) || [0, 0, 0];
+    const lum = (0.2126 * bgNorm[0] + 0.7152 * bgNorm[1] + 0.0722 * bgNorm[2]) / 255;
+    const isLightCanvas = lum >= 0.5;
+    const dense = Math.max(grid.cols, grid.rows) >= 60;
+
+    const minorStroke = isLightCanvas
+      ? dense ? 'rgba(0, 0, 0, 0.07)' : 'rgba(0, 0, 0, 0.1)'
+      : dense ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.13)';
+    const majorStroke = isLightCanvas ? 'rgba(0, 0, 0, 0.2)' : 'rgba(255, 255, 255, 0.24)';
+    const centerStroke = isLightCanvas ? 'rgba(217, 56, 78, 0.34)' : 'rgba(224, 71, 91, 0.38)';
+    const hairW = roundNum(1 / scale, 2);
+    const pickMajorEvery = (count) => {
+      if (count >= 10 && count % 5 === 0) return 5;
+      if (count >= 8 && count % 4 === 0) return 4;
+      return 0;
+    };
+    const majorX = pickMajorEvery(grid.cols);
+    const majorY = pickMajorEvery(grid.rows);
+
+    const g = createSvgEl('g', { 'pointer-events': 'none', 'shape-rendering': 'crispEdges' });
     const xStride = grid.cols > 200 ? Math.ceil(grid.cols / 200) : 1;
     const yStride = grid.rows > 200 ? Math.ceil(grid.rows / 200) : 1;
+    const minorLines = [];
+    const majorLines = [];
+    const centerLines = [];
+
     for (let i = xStride; i < grid.cols; i += xStride) {
       const x = roundNum(i * grid.stepX, 2);
-      g.appendChild(
-        createSvgEl('line', {
-          x1: x,
-          y1: 0,
-          x2: x,
-          y2: h,
-          stroke: 'var(--color-grid)',
-          'stroke-width': Math.abs(x - w / 2) < 0.01 ? 1.2 : 0.75,
-        })
-      );
+      const isCenter = Math.abs(x - w / 2) < 0.01;
+      const isMajor = majorX > 0 && i % majorX === 0;
+      const line = createSvgEl('line', {
+        x1: x,
+        y1: 0,
+        x2: x,
+        y2: h,
+        stroke: isCenter ? centerStroke : isMajor ? majorStroke : minorStroke,
+        'stroke-width': hairW,
+      });
+      if (isCenter) centerLines.push(line);
+      else if (isMajor) majorLines.push(line);
+      else minorLines.push(line);
     }
     for (let j = yStride; j < grid.rows; j += yStride) {
       const y = roundNum(j * grid.stepY, 2);
-      g.appendChild(
-        createSvgEl('line', {
-          x1: 0,
-          y1: y,
-          x2: w,
-          y2: y,
-          stroke: 'var(--color-grid)',
-          'stroke-width': Math.abs(y - h / 2) < 0.01 ? 1.2 : 0.75,
-        })
-      );
+      const isCenter = Math.abs(y - h / 2) < 0.01;
+      const isMajor = majorY > 0 && j % majorY === 0;
+      const line = createSvgEl('line', {
+        x1: 0,
+        y1: y,
+        x2: w,
+        y2: y,
+        stroke: isCenter ? centerStroke : isMajor ? majorStroke : minorStroke,
+        'stroke-width': hairW,
+      });
+      if (isCenter) centerLines.push(line);
+      else if (isMajor) majorLines.push(line);
+      else minorLines.push(line);
     }
+    for (const l of minorLines) g.appendChild(l);
+    for (const l of majorLines) g.appendChild(l);
+    for (const l of centerLines) g.appendChild(l);
     overlayEl.appendChild(g);
   }
 

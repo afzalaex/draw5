@@ -868,7 +868,7 @@ input[type='range']::-moz-range-thumb {
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease, opacity 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 
 @media (hover: hover) {
@@ -880,7 +880,9 @@ input[type='range']::-moz-range-thumb {
 
   .mini-toggle[aria-pressed='true']:hover,
   .mini-toggle.active:hover {
-    opacity: 0.88;
+    background: var(--color-accent-soft);
+    border-color: var(--color-accent);
+    color: var(--color-text);
   }
 }
 
@@ -889,6 +891,21 @@ input[type='range']::-moz-range-thumb {
   background: var(--color-invert-bg);
   border-color: var(--color-invert-bg);
   color: var(--color-invert-text);
+}
+
+#inspector-guides-body .mini-toggle[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-text);
+}
+
+@media (hover: hover) {
+  #inspector-guides-body .mini-toggle[aria-pressed='true']:hover {
+    background: var(--color-accent-soft);
+    border-color: var(--color-accent-hover);
+    color: var(--color-text);
+    filter: brightness(1.12);
+  }
 }
 
 .mini-toggle-group {
@@ -1654,11 +1671,11 @@ html.is-generative .inspector-footer {
 
 .guides-grid-row .mini-toggle[aria-pressed='true'] + .grid-step-wrap {
   z-index: 1;
-  border-left-color: var(--color-invert-bg);
+  border-left-color: var(--color-accent);
 }
 
 .guides-grid-row .grid-step-wrap:has(+ .mini-toggle[aria-pressed='true']) {
-  border-right-color: var(--color-invert-bg);
+  border-right-color: var(--color-accent);
 }
 
 .guides-grid-row #grid-step {
@@ -1724,11 +1741,22 @@ html.is-generative .inspector-footer {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  max-height: 220px;
+  max-height: 248px;
   overflow-y: auto;
   border: 1px solid var(--color-border-strong);
   background: var(--color-panel);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.grid-step-menu-head {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-subtle);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .grid-step-option {
